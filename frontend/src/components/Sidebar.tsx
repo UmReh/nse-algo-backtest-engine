@@ -27,7 +27,7 @@ export function Sidebar(p: SidebarProps) {
   };
   return (
     <aside className="flex flex-col border-ivory-300 bg-ivory-50 px-6 pt-6 lg:sticky lg:top-0 lg:h-screen lg:w-[22rem] lg:shrink-0 lg:overflow-y-auto lg:border-r">
-      <h1 className="text-3xl font-medium">Algo engine</h1>
+      <h1 className="text-3xl font-medium">Umer's Algo Engine</h1>
       <p className="mb-5 text-sm text-ink-500">Backtest a moving-average strategy on stored NSE data.</p>
       {p.demoNote ? (
         <p role="note" className="-mt-2 mb-5 rounded-xl bg-forest-50 px-3 py-2 text-xs font-medium text-forest-800 ring-1 ring-forest-200">
