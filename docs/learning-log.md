@@ -206,3 +206,32 @@ the cap; cash limit uses the buffer (1,960 shares) and rejects when cash cannot 
 kill switch blocks buys but allows sells; 19% drawdown does not trip it, 21% does, and it stays on
 after recovery; sell with no position rejected, oversized sell trimmed; `ApprovedOrder` cannot be
 forged; every decision carries a reason; bad settings rejected.
+
+## Chunk 8 — Simulated broker (`src/engine/execution/sim_broker.py`)
+
+**What I built:** `SimBroker` queues approved orders and fills them at a later bar's open. Costs:
+flat brokerage (20), 0.1% charges (approximate STT/fees), 0.05% constant slippage (buys fill
+higher, sells lower). It accepts only `ApprovedOrder`.
+
+**Key concepts:** fill assumptions, slippage, transaction costs, execution delay, why a backtest
+must not trade at the close it just saw, interface-level safety (type check against bypass).
+
+**Design decision and trade-off:** An order can only fill on a bar dated after the order, enforced
+inside the broker, so the rule holds even if the engine's call order changes. Costs are fixed
+numbers in v0 (a volume/volatility-based slippage model is v1). Slippage is baked into the fill
+price and brokerage + charges into the fill's commission, so `FillEvent` needed no change. The
+broker knows nothing about cash or positions: risk and portfolio own those checks, which keeps it
+swappable for a paper-trading broker later. An order placed on the last bar never fills.
+
+**Likely interview questions:**
+- Why fill at the next open and not the signal bar's close? The close is only known once the bar
+  ends, so you cannot trade at it; using it overstates performance (a form of look-ahead).
+- What is slippage and why model it? The difference between expected and actual price; ignoring
+  it and costs makes many strategies look profitable that are not.
+- Why must the broker only accept risk-approved orders? So no code path can send an unchecked
+  order; the type check turns a bypass into an immediate error.
+
+**How it is tested:** `tests/test_sim_broker.py`: no fill on the order's own bar, fill at the next
+open; buy fills at 100.05 with commission 30.005 and sell at 99.95 with 29.995 (worked by hand); a
+round trip at an unchanged price loses exactly 70 through the portfolio; raw `OrderEvent` raises
+`TypeError`; each order fills once; orders for another symbol stay queued; negative costs rejected.

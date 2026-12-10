@@ -13,6 +13,7 @@ from engine.data.feed import DataFeed
 from engine.data.ingest import ingest
 from engine.data.quality import check_bars, load_bars
 from engine.events import FillEvent, MarketEvent, OrderEvent, Side
+from engine.execution.sim_broker import SimBroker
 from engine.portfolio import Portfolio
 from engine.risk.manager import ApprovedOrder, RiskManager
 from engine.strategy.ma_crossover import MACrossover
@@ -198,3 +199,40 @@ try:
     ApprovedOrder(o, object())
 except ValueError as e:
     print(f"forging an approval fails -> ValueError: {e}")
+
+title("Chunk 8: simulated broker fills at the NEXT bar's open, with costs")
+broker, risk3, pf3 = SimBroker(), RiskManager(), Portfolio(100_000)
+strat, feed = MACrossover(10, 30), DataFeed(symbol, df)
+print("Real data, first LONG signal (costs: 20 flat + 0.1% charges + 0.05% slippage):")
+decided_close = None
+while (b := feed.next_bar()) is not None:
+    fills = broker.on_bar(b)  # 1) pending orders fill at THIS bar's open
+    for f in fills:
+        print(
+            f"  next bar {b.date}: open={b.open:.2f}  -> filled {f.side.value} {f.quantity} @ {f.price:.4f}"
+        )
+        print(f"    slippage paid: {(f.price - b.open) * f.quantity:.2f}")
+        print(f"    commission: 20 + 0.1% x {f.price * f.quantity:,.2f} = {f.commission:.2f}")
+        print(
+            f"    close on decision day was {decided_close:.2f}, so the fill differs from it by"
+            f" {(f.price - decided_close) * f.quantity:+.2f}"
+        )
+        pf3.on_fill(f)
+    if fills:
+        break
+    pf3.on_bar(b)
+    s = strat.on_bar(b)
+    if s is not None and s.signal.value == "LONG":
+        order = pf3.order_from_signal(s)
+        decision = risk3.review(order, b.close, pf3)
+        print(
+            f"  decision day {b.date}: close={b.close:.2f}, {order.side.value} {order.quantity},"
+            f" risk: {decision.reason}"
+        )
+        broker.submit(decision.approved)
+        decided_close = b.close
+print(f"  portfolio now: cash={pf3.cash:,.2f}, shares={pf3.positions}")
+try:
+    broker.submit(order)
+except TypeError as e:
+    print(f"raw OrderEvent straight to the broker -> TypeError: {e}")
