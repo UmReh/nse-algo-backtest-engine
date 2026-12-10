@@ -142,7 +142,7 @@ src/api/       FastAPI layer (validation and routing only)
 frontend/      React + Vite + TypeScript panel (Tailwind, Recharts, lightweight-charts)
 scripts/       command-line entry points and the demo
 tests/         one test file per module
-docs/          learning-log.md, plans/, images/
+docs/          learning-log.md, images/
 ```
 
 Built chunk by chunk, with a written plan, tests and a learning-log entry for each chunk (what it does, the trade-off, likely interview questions with model answers): see **[docs/learning-log.md](docs/learning-log.md)**.
