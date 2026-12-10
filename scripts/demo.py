@@ -12,7 +12,8 @@ sys.path.insert(0, "src")
 from engine.data.feed import DataFeed
 from engine.data.ingest import ingest
 from engine.data.quality import check_bars, load_bars
-from engine.events import MarketEvent, OrderEvent, Side
+from engine.events import FillEvent, MarketEvent, OrderEvent, Side
+from engine.portfolio import Portfolio
 from engine.strategy.ma_crossover import MACrossover
 
 symbol, start, end = (
@@ -107,3 +108,42 @@ for s in sigs[:6]:
     i = df.index[df["date"].dt.date == s.date][0]
     print(f"{s.date!s:<12}{s.signal.value:<7}{ma10[i]:>9.2f}{ma30[i]:>9.2f}")
 print("(LONG rows: MA10 just rose above MA30; EXIT rows: just fell below.)")
+
+title("Chunk 6: portfolio (cash, positions, equity, P&L)")
+print("Story with made-up numbers; check the arithmetic yourself.")
+pf = Portfolio(100_000)
+
+
+def show(step: str) -> None:
+    print(
+        f"{step:<34} cash={pf.cash:>10,.2f}  shares={pf.positions.get('X', 0):>4}  equity={pf.equity:>10,.2f}"
+    )
+
+
+show("start")
+pf.on_bar(MarketEvent("X", date(2024, 1, 1), 50, 50, 50, 50, 1))
+show("price is 50")
+pf.on_fill(FillEvent("X", date(2024, 1, 2), Side.BUY, 100, 50, 20))
+show("bought 100 @ 50, fee 20")
+pf.on_bar(MarketEvent("X", date(2024, 1, 2), 60, 60, 60, 60, 1))
+show("price rises to 60")
+pf.on_fill(FillEvent("X", date(2024, 1, 3), Side.SELL, 100, 60, 20))
+show("sold 100 @ 60, fee 20")
+print(f"closed trade P&L = {pf.closed_trades[0]:,.2f}   (hand check: (60-50.2)*100 - 20 = 960)")
+print(f"cash change = {pf.cash - 100_000:,.2f}  -> equals the P&L because nothing is left open")
+
+print("\nSizing on real data: first LONG signal from the Chunk 5 strategy")
+pf = Portfolio(100_000)
+strat, feed = MACrossover(10, 30), DataFeed(symbol, df)
+while (b := feed.next_bar()) is not None:
+    pf.on_bar(b)
+    s = strat.on_bar(b)
+    if s is not None and s.signal.value == "LONG":
+        o = pf.order_from_signal(s)
+        print(
+            f"{s.date}: close={b.close:.2f}, equity={pf.equity:,.2f} -> proposed {o.side.value} {o.quantity} shares"
+        )
+        print(
+            f"  check: 10% of 100,000 / {b.close:.2f} = {10_000 / b.close:.1f} -> rounded down to whole shares"
+        )
+        break

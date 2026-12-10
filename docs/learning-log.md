@@ -140,3 +140,33 @@ readable day there is no signal until a real cross (it does not guess). Long-onl
 long=3): signals appear on exactly the cross bars; none during warm-up or on flat data; changing
 future prices does not change earlier signals (no look-ahead); repeated runs are identical; bad
 windows are rejected; the abstract interface cannot be instantiated.
+
+## Chunk 6 — Portfolio (`src/engine/portfolio.py`)
+
+**What I built:** `Portfolio` tracks cash, positions, mark-to-market equity, an equity curve and the
+net P&L of each closed trade. It turns a SignalEvent into a sized OrderEvent (10% of equity, whole
+shares) and books FillEvents.
+
+**Key concepts:** position sizing, mark-to-market, average-cost accounting, realised vs unrealised
+P&L, equity curve, invariants (cash and holdings can never be impossible).
+
+**Design decision and trade-off:** Sizing is a fraction of current equity, so positions scale with
+the account (alternative: fixed shares; stop-loss based 2% sizing comes in v1). Buy commission goes
+into the cost basis, so a trade's P&L automatically includes both costs. Impossible fills (selling
+more than held, spending more than cash) raise errors: they mean a bug upstream, and a loud stop
+beats a corrupt book. Known limitation: orders are sized on the last close but fill at the next
+open, so the risk manager (Chunk 7) must also check cash.
+
+**Likely interview questions:**
+- Realised vs unrealised P&L? Realised is locked in by a sale; unrealised is the paper gain on open
+  positions. Equity = cash + positions at market, so it includes both.
+- Why include commission in the cost basis? So P&L per trade is net of all costs and a round trip
+  at the same price shows a loss equal to the fees, not zero.
+- Why size by a fraction of equity? Risk scales with the account; a fixed share count over-bets
+  after losses and under-bets after gains.
+
+**How it is tested:** `tests/test_portfolio.py`: a buy/mark/sell story worked out by hand (cash
+94,980, equity 100,980, P&L 960, and cash change equals P&L); a round trip at the same price loses
+exactly the fees; average cost over two buys; sizing in whole shares; no order for repeat LONG,
+EXIT while flat or a too-small account; impossible fills raise; one equity-curve point per bar;
+bad settings rejected.
