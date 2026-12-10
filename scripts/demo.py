@@ -14,6 +14,7 @@ from engine.data.ingest import ingest
 from engine.data.quality import check_bars, load_bars
 from engine.events import FillEvent, MarketEvent, OrderEvent, Side
 from engine.portfolio import Portfolio
+from engine.risk.manager import ApprovedOrder, RiskManager
 from engine.strategy.ma_crossover import MACrossover
 
 symbol, start, end = (
@@ -147,3 +148,53 @@ while (b := feed.next_bar()) is not None:
             f"  check: 10% of 100,000 / {b.close:.2f} = {10_000 / b.close:.1f} -> rounded down to whole shares"
         )
         break
+
+title("Chunk 7: risk manager reviews every order")
+risk = RiskManager()  # max position 20% of equity, 20% drawdown kill switch, 2% price buffer
+
+
+def scenario(name: str, order: OrderEvent, port: Portfolio) -> None:
+    d = risk.review(order, 50, port)
+    out = f"{d.approved.order.side.value} {d.approved.order.quantity}" if d.approved else "REJECTED"
+    print(f"{name:<34} asked {order.side.value} {order.quantity:<5} -> {out:<10} {d.reason}")
+
+
+def account(held: int = 0) -> Portfolio:
+    p = Portfolio(100_000)
+    p.on_bar(MarketEvent("X", date(2024, 1, 1), 50, 50, 50, 50, 1))
+    if held:
+        p.on_fill(FillEvent("X", date(2024, 1, 1), Side.BUY, held, 50, 0))
+    return p
+
+
+d0 = date(2024, 1, 1)
+print("Account: 100,000 cash, price 50, so the 20% cap is 400 shares.\n")
+scenario("normal order", OrderEvent("X", d0, Side.BUY, 100), account())
+scenario("too big -> shrunk to the cap", OrderEvent("X", d0, Side.BUY, 500), account())
+scenario("already holds 300", OrderEvent("X", d0, Side.BUY, 200), account(300))
+scenario("already at the cap", OrderEvent("X", d0, Side.BUY, 10), account(400))
+scenario("sell with nothing held", OrderEvent("X", d0, Side.SELL, 5), account())
+scenario("sell more than held", OrderEvent("X", d0, Side.SELL, 25), account(10))
+
+print("\nKill switch: equity falls from 100 -> 79 (limit is 20% below the peak):")
+for eq in [100, 95, 90, 85, 81, 79]:
+    risk.check_equity(eq)
+    print(f"  equity {eq:>3}  kill switch {'ON ' if risk.killed else 'off'}")
+scenario("buy while switch is on", OrderEvent("X", d0, Side.BUY, 10), account())
+scenario("sell while switch is on (exit ok)", OrderEvent("X", d0, Side.SELL, 10), account(10))
+
+print("\nReal data: first LONG signal -> portfolio order -> risk decision")
+pf2, risk2 = Portfolio(100_000), RiskManager()
+strat, feed = MACrossover(10, 30), DataFeed(symbol, df)
+while (b := feed.next_bar()) is not None:
+    pf2.on_bar(b)
+    s = strat.on_bar(b)
+    if s is not None and s.signal.value == "LONG":
+        o = pf2.order_from_signal(s)
+        print(f"{s.date}: portfolio proposes {o.side.value} {o.quantity} @ ~{b.close:.2f}")
+        print(f"  risk says: {risk2.review(o, b.close, pf2).reason}")
+        break
+try:
+    ApprovedOrder(o, object())
+except ValueError as e:
+    print(f"forging an approval fails -> ValueError: {e}")

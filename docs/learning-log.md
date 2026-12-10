@@ -170,3 +170,39 @@ open, so the risk manager (Chunk 7) must also check cash.
 exactly the fees; average cost over two buys; sizing in whole shares; no order for repeat LONG,
 EXIT while flat or a too-small account; impossible fills raise; one equity-curve point per bar;
 bad settings rejected.
+
+## Chunk 7 — Risk manager (`src/engine/risk/manager.py`)
+
+**What I built:** `RiskManager.review(order, price, portfolio)` approves, resizes or rejects every
+order and gives a reason (also logged). Checks: kill switch, max position size (20% of equity),
+available cash (with a 2% price buffer), and sells limited to shares held. A kill switch trips
+manually or when equity falls 20% below its peak. Approved orders come back as `ApprovedOrder`.
+
+**Key concepts:** pre-trade risk checks, position limits, drawdown, kill switch, defence in depth,
+making a bypass structurally hard (a token only the risk manager holds).
+
+**Design decision and trade-off:** Resize instead of reject whenever some quantity is allowed, so
+the strategy still gets a (smaller) trade. The kill switch blocks buying but still lets exits through:
+being stuck in a falling position is worse than selling. It stays on for the whole run, because a
+kill switch that switches itself off defeats its purpose (v1 could add a manual reset). `ApprovedOrder`
+can only be created inside this module, and the broker will accept nothing else, so skipping risk
+would need a deliberate hack. Python cannot make this unbreakable. Cash is checked with a price
+buffer, not the exact cost (gap-ups and commission are unknown at review time); the portfolio's own
+errors remain the last safety net.
+
+**Likely interview questions:**
+- What does a pre-trade risk check do and why is it separate from the strategy? It enforces limits
+  the strategy cannot be trusted to respect (size, cash, drawdown); separation means a buggy or
+  over-optimistic strategy cannot bypass them.
+- What is a kill switch and when should it trigger? An emergency halt on new risk: manual, or
+  automatic on a drawdown/loss limit or abnormal behaviour. Exits stay allowed so you can flatten.
+- How do you stop code from bypassing risk? The broker's interface only accepts `ApprovedOrder`,
+  which only the risk manager can construct; plus an engine-level test that every order has a
+  risk decision (Chunk 11).
+
+**How it is tested:** `tests/test_risk_manager.py`: normal order approved unchanged; oversized order
+shrunk to the cap (400 of 500), and rejected when no room is left; existing position counts toward
+the cap; cash limit uses the buffer (1,960 shares) and rejects when cash cannot cover one share;
+kill switch blocks buys but allows sells; 19% drawdown does not trip it, 21% does, and it stays on
+after recovery; sell with no position rejected, oversized sell trimmed; `ApprovedOrder` cannot be
+forged; every decision carries a reason; bad settings rejected.

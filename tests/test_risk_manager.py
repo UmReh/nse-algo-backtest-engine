@@ -1,0 +1,98 @@
+from datetime import date
+
+import pytest
+
+from engine.events import FillEvent, MarketEvent, OrderEvent, Side
+from engine.portfolio import Portfolio
+from engine.risk.manager import ApprovedOrder, RiskManager
+
+D = date(2024, 1, 1)
+
+
+def pf(cash: float = 100_000, holding: int = 0) -> Portfolio:
+    """Portfolio with price 50 and `holding` shares already bought at 50."""
+    p = Portfolio(cash)
+    p.on_bar(MarketEvent("X", D, 50, 50, 50, 50, 1))
+    if holding:
+        p.on_fill(FillEvent("X", D, Side.BUY, holding, 50, 0))
+    return p
+
+
+def buy(qty: int) -> OrderEvent:
+    return OrderEvent("X", D, Side.BUY, qty)
+
+
+def sell(qty: int) -> OrderEvent:
+    return OrderEvent("X", D, Side.SELL, qty)
+
+
+def qty_of(decision) -> int | None:
+    return decision.approved.order.quantity if decision.approved else None
+
+
+def test_normal_order_is_approved_unchanged():
+    d = RiskManager().review(buy(100), 50, pf())  # 5,000 = 5% of equity
+    assert qty_of(d) == 100 and d.reason.startswith("approved")
+
+
+def test_oversized_order_is_resized_to_the_position_cap():
+    d = RiskManager().review(buy(500), 50, pf())  # cap = 20% of 100,000 = 20,000 = 400 shares
+    assert qty_of(d) == 400 and "max position size" in d.reason
+
+
+def test_existing_position_counts_towards_the_cap():
+    assert qty_of(RiskManager().review(buy(200), 50, pf(holding=300))) == 100  # 5,000 room left
+    d = RiskManager().review(buy(10), 50, pf(holding=400))  # already at the cap
+    assert d.approved is None and "max position size" in d.reason
+
+
+def test_cash_limits_the_order_using_the_price_buffer():
+    risk = RiskManager(max_position_pct=1.0)
+    assert qty_of(risk.review(buy(5000), 50, pf())) == 1960  # 100,000 // (50 * 1.02)
+    # 1,999 shares held: cash left is 50 (can't afford 51), but the position cap still has room for 1
+    d = risk.review(buy(1), 50, pf(holding=1999))
+    assert d.approved is None and "available cash" in d.reason
+
+
+def test_kill_switch_blocks_buys_but_allows_sells():
+    risk, p = RiskManager(), pf(holding=10)
+    risk.trip("manual test")
+    d = risk.review(buy(1), 50, p)
+    assert d.approved is None and "kill switch" in d.reason
+    assert qty_of(risk.review(sell(10), 50, p)) == 10
+
+
+def test_drawdown_trips_the_kill_switch_and_it_stays_tripped():
+    risk = RiskManager()
+    risk.check_equity(100)
+    risk.check_equity(81)  # 19% down: fine
+    assert not risk.killed
+    risk.check_equity(79)  # over 20% down
+    assert risk.killed
+    risk.check_equity(200)  # recovery does not switch it back on
+    assert risk.killed
+
+
+def test_sell_without_position_rejected_and_oversized_sell_trimmed():
+    risk = RiskManager()
+    assert risk.review(sell(5), 50, pf()).approved is None
+    assert qty_of(risk.review(sell(25), 50, pf(holding=10))) == 10
+
+
+def test_approved_order_cannot_be_forged():
+    with pytest.raises(ValueError):
+        ApprovedOrder(buy(1), object())
+    with pytest.raises(TypeError):
+        ApprovedOrder(buy(1))
+
+
+def test_every_decision_has_a_reason():
+    risk = RiskManager()
+    for order in [buy(100), buy(500), sell(5)]:
+        assert risk.review(order, 50, pf()).reason
+
+
+def test_bad_settings_rejected():
+    for kw in [{"max_position_pct": 0}, {"max_drawdown": 1}, {"price_buffer": -1}]:
+        with pytest.raises(ValueError):
+            RiskManager(**kw)
