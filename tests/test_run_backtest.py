@@ -153,3 +153,23 @@ def test_stop_status_line_for_each_mode(db, tmp_path, capsys):
     assert run(db, tmp_path, "--sizing", "risk", "--no-stops") == 0
     out = capsys.readouterr().out
     assert "Stops: off (--no-stops)" in out and "stop none" in out  # position opened without a stop
+
+
+def test_report_shows_the_daily_loss_limit_and_how_often_it_triggered(db, tmp_path, capsys):
+    assert run(db, tmp_path) == 0  # default limit 3%
+    assert "Daily loss limit 3%: triggered on" in capsys.readouterr().out
+
+
+def test_daily_loss_limit_option_is_applied(db, tmp_path, capsys):
+    assert run(db, tmp_path, "--daily-loss-limit", "0.5") == 0
+    out = capsys.readouterr().out
+    line = next(x for x in out.splitlines() if x.startswith("Daily loss limit"))
+    assert "0.5%" in line and "triggered on 0 day(s)" not in line  # ZIGZAG has 28% drops in a day
+    assert run(db, tmp_path, "--daily-loss-limit", "0") == 0
+    assert "Daily loss limit            off" in capsys.readouterr().out
+
+
+def test_bad_daily_loss_limit_is_a_clear_error(db, tmp_path, capsys):
+    for bad in ("-1", "100"):
+        assert run(db, tmp_path, "--daily-loss-limit", bad) == 1
+        assert "--daily-loss-limit" in capsys.readouterr().err

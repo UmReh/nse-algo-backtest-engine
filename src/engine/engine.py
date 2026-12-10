@@ -8,7 +8,8 @@ Order of events on each bar (this order is what decides same-bar conflicts):
     planned stop is cancelled by the broker instead);
  2. stop check: a position whose stop is at/above this bar's low is exited now, at the stop, or
     at the open if the bar gapped below it. The stop is live on the entry bar too;
- 3. the portfolio is marked to the close; 4. the strategy sees the bar.
+ 3. the portfolio is marked to the close, and the daily loss limit is checked against the previous
+    close; 4. the strategy sees the bar.
 So if a stop and an MA exit both happen on one bar, the stop exits first and the later MA signal
 finds no position (stop wins). An MA exit queued yesterday fills at the open (step 1), before
 any intrabar stop, so it wins by being earlier.
@@ -20,6 +21,7 @@ planned stop is absolute (signal close - 2 x ATR); it is not re-based on the act
 
 import logging
 from dataclasses import dataclass, field, replace
+from datetime import date
 
 import pandas as pd
 
@@ -43,6 +45,8 @@ class BacktestResult:
     fills: list[FillEvent]
     stop_fills: list[FillEvent] = field(default_factory=list)  # the exits caused by stops
     cancelled_entries: int = 0  # buys cancelled because the bar opened at/below the planned stop
+    daily_limit_days: list[date] = field(default_factory=list)  # days the daily loss limit was hit
+    daily_limit_blocked: int = 0  # buy orders rejected because of it
 
 
 def _log_fill(fill: FillEvent, kind: str, **extra: object) -> None:
@@ -117,9 +121,13 @@ def run_backtest(
             exits = _exit_on_stop(bar, portfolio, risk, broker)
             fills.extend(exits)
             stop_fills.extend(exits)
+        day_start_equity = portfolio.equity_curve[-1][1] if portfolio.equity_curve else initial_cash
         portfolio.on_bar(bar)
         atr_now = atr.update(bar)  # includes this bar only, same information as the strategy
         risk.check_equity(portfolio.equity)
+        risk.check_daily_loss(
+            bar.date, portfolio.equity, day_start_equity
+        )  # blocks buys decided today
 
         signal = strategy.on_bar(bar)
         if signal is None:
@@ -151,4 +159,7 @@ def run_backtest(
         initial_cash,
         invested=portfolio.invested_curve,
     )
-    return BacktestResult(metrics, portfolio, fills, stop_fills, len(broker.cancelled))
+    return BacktestResult(
+        metrics, portfolio, fills, stop_fills, len(broker.cancelled),
+        list(risk.daily_limit_days), risk.daily_limit_blocked,
+    )  # fmt: skip

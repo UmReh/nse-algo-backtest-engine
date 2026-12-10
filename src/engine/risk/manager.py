@@ -4,9 +4,18 @@ It approves, resizes or rejects, and always gives a reason. Approved orders come
 wrapped in `ApprovedOrder`, which only this module can create, so the broker can accept
 nothing else and a bypass would be a deliberate violation, not an accident.
 
-The kill switch latches: once tripped (by hand or by drawdown) it stays on until `reset()` is
-called, as in real firms where a person decides when trading may resume. The engine never
-resets it by itself, so in a backtest a tripped switch stops buying for the rest of the run.
+Two different brakes, on purpose:
+- The KILL SWITCH is an emergency stop. Once tripped (by hand, or by a drawdown from the equity
+  peak) it stays on until `reset()` is called, as in real firms where a person must find out what
+  went wrong before trading resumes. The engine never resets it by itself.
+- The DAILY LOSS LIMIT is a circuit breaker. If a day ends more than X% below its starting equity,
+  new buys decided that day are rejected; the next day's buys are allowed again with no human
+  action. One bad day is normal noise, so the pause only stops us from chasing the loss.
+Neither trips or clears the other. Sells (and stop exits) are always allowed by both.
+
+Daily bars cannot show a loss "during" the day, and an order decided at a bar's close fills at the
+next open. So the limit is measured at the close (against the previous close's equity) and blocks
+the buys decided on that bar. With intraday data (v3) the same rule would block within the day.
 
 Shortcut: the cash check uses a price buffer instead of exact fill cost (commission and
 gap-ups are unknown at review time).
@@ -14,8 +23,10 @@ gap-ups are unknown at review time).
 
 import logging
 from dataclasses import dataclass, replace
+from datetime import date
 
 from engine.events import OrderEvent, Side
+from engine.logging_setup import log_event
 from engine.portfolio import Portfolio
 
 logger = logging.getLogger(__name__)
@@ -40,18 +51,32 @@ class Decision:
 
 class RiskManager:
     def __init__(
-        self, max_position_pct: float = 0.20, max_drawdown: float = 0.20, price_buffer: float = 0.02
+        self,
+        max_position_pct: float = 0.20,
+        max_drawdown: float = 0.20,
+        price_buffer: float = 0.02,
+        daily_loss_limit: float | None = 0.03,
     ) -> None:
+        """`daily_loss_limit` is a fraction of the day's starting equity; None turns it off."""
         if not (0 < max_position_pct <= 1 and 0 < max_drawdown < 1 and price_buffer >= 0):
             raise ValueError("bad risk settings")
+        if daily_loss_limit is not None and not 0 < daily_loss_limit < 1:
+            raise ValueError("daily_loss_limit must be None or between 0 and 1")
         self.max_position_pct, self.max_drawdown, self.price_buffer = (
             max_position_pct,
             max_drawdown,
             price_buffer,
         )
+        self.daily_loss_limit = daily_loss_limit
         self.killed = False
         self.kill_reason = ""
         self._peak = 0.0
+        self._limit_day: date | None = (
+            None  # the day the limit was hit; buys dated then are blocked
+        )
+        self._limit_loss = 0.0  # that day's loss, as a fraction of its starting equity
+        self.daily_limit_days: list[date] = []
+        self.daily_limit_blocked = 0  # buys rejected because of the daily limit
 
     def trip(self, reason: str) -> None:
         """Kill switch: block all new buying for the rest of the run."""
@@ -73,6 +98,19 @@ class RiskManager:
                 f"equity {equity:,.2f} is over {self.max_drawdown:.0%} below peak {self._peak:,.2f}"
             )
 
+    def check_daily_loss(self, day: date, equity: float, day_start_equity: float) -> None:
+        """Hit the daily limit if `day` closed more than the limit below its starting equity.
+        Only buys dated `day` are blocked, so the next day needs no reset. A loss of exactly the
+        limit does not count ("more than X%")."""
+        if self.daily_loss_limit is None or self._limit_day == day:
+            return
+        if equity < day_start_equity * (1 - self.daily_loss_limit):
+            self._limit_day, self._limit_loss = day, 1 - equity / day_start_equity
+            self.daily_limit_days.append(day)
+            log_event(logger, "daily_limit_hit", date=day, start_equity=round(day_start_equity, 2),
+                      equity=round(equity, 2), loss_pct=round(self._limit_loss * 100, 2),
+                      limit_pct=round(self.daily_loss_limit * 100, 2))  # fmt: skip
+
     def review(self, order: OrderEvent, price: float, portfolio: Portfolio) -> Decision:
         """`price` is the latest close, used to value the order."""
         held = portfolio.positions.get(order.symbol, 0)
@@ -80,6 +118,14 @@ class RiskManager:
             allowed, limit = min(order.quantity, held), "shares held"
         elif self.killed:
             return self._log(order, None, f"kill switch on: {self.kill_reason}")
+        elif order.date == self._limit_day:
+            self.daily_limit_blocked += 1
+            return self._log(
+                order,
+                None,
+                f"rejected: daily loss limit (down {self._limit_loss * 100:.2f}% today, "
+                f"limit {self.daily_loss_limit * 100:g}%)",
+            )
         else:
             room = self.max_position_pct * portfolio.equity - held * price
             by_position = int(room // price) if room > 0 else 0

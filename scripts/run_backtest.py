@@ -35,6 +35,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                    help="fixed: 10%% of equity per entry; risk: 2%% of equity at risk, stop = 2 x ATR(14)")  # fmt: skip
     p.add_argument("--no-stops", action="store_true",
                    help="ignore the planned stop-loss (risk sizing only), to compare with and without")  # fmt: skip
+    p.add_argument("--daily-loss-limit", type=float, default=3.0,
+                   help="percent: block new buys on a day that loses more than this from its starting equity; 0 = off")  # fmt: skip
     p.add_argument("--max-position", type=float, default=0.20,
                    help="risk manager cap: max position value as a fraction of equity")  # fmt: skip
     p.add_argument("--db", default="data/market.db")
@@ -71,6 +73,13 @@ def report(args: argparse.Namespace, result: BacktestResult, bars) -> None:
     print(f"Closed trades  {m.num_trades:>14}   win rate {m.win_rate:.0%}")
     exits = sum(f.side.value == "SELL" for f in result.fills)
     print(f"Stop exits     {len(result.stop_fills):>14}   of {exits} exits")
+    if args.daily_loss_limit == 0:
+        print("Daily loss limit            off")
+    else:
+        days = result.daily_limit_days
+        shown = ", ".join(str(d) for d in days[:5]) + (" ..." if len(days) > 5 else "")
+        print(f"Daily loss limit {args.daily_loss_limit:g}%: triggered on {len(days)} day(s)"
+              f"{' (' + shown + ')' if days else ''}, blocked {result.daily_limit_blocked} buy order(s)")  # fmt: skip
     if result.cancelled_entries:
         print(
             f"Entries cancelled {result.cancelled_entries:>11}   (opened at/below the planned stop: no fill, no cost)"
@@ -108,8 +117,13 @@ def main(argv: list[str] | None = None) -> int:
         strategy = MACrossover(args.short, args.long)
     except ValueError:
         return fail("need 0 < --short < --long")
+    if not 0 <= args.daily_loss_limit < 100:
+        return fail("need 0 <= --daily-loss-limit < 100 (percent; 0 turns it off)")
     try:
-        risk = RiskManager(max_position_pct=args.max_position)
+        risk = RiskManager(
+            max_position_pct=args.max_position,
+            daily_loss_limit=args.daily_loss_limit / 100 or None,  # 0 means off
+        )
     except ValueError:
         return fail("need 0 < --max-position <= 1")
     if not args.offline:

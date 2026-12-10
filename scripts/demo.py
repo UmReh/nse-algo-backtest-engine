@@ -591,3 +591,83 @@ for f in on.fills:
 print(
     "The fill is a little below the stop (slippage), or at the open when the bar gapped through it."
 )
+
+title("Chunk 17: daily loss limit (a circuit breaker, unlike the kill switch)")
+
+
+class PlanAt(Strategy):
+    """Buy signals at the given day indexes (0 = 2024-01-01)."""
+
+    def __init__(self, *indexes):
+        self.days = {date(2024, 1, 1) + timedelta(days=i) for i in indexes}
+
+    def on_bar(self, bar):
+        return SignalEvent(bar.symbol, bar.date, SignalType.LONG) if bar.date in self.days else None
+
+
+loss_day = [
+    (100, 101, 99.5, 100),
+    (80, 81, 79, 80),
+    (80, 81, 79.5, 80),
+    (80, 81, 79.5, 80),
+    (80, 81, 79.5, 80),
+]
+print(
+    "Story: 200 shares bought at 100 (equity 100,000 at that close). The next bar GAPS OPEN to 80:"
+)
+print("the stop exits at 80, equity falls to 96,000 = down 4.00% on the day, limit is 3%.")
+print(
+    "Buy signals arrive at the close of that loss day (index 22) and of the day after (index 23).\n"
+)
+for label, limit in [("limit ON (3%)", 0.03), ("limit OFF", None)]:
+    quiet_log("data/story17.log")
+    res = run_backtest(
+        "X",
+        make_bars(loss_day),
+        PlanAt(20, 22, 23),
+        broker=SimBroker(0, 0, 0),
+        sizing="risk",
+        risk=RiskManager(daily_loss_limit=limit),
+    )
+    print(f"{label}:")
+    for f in res.fills:
+        tag = (
+            "  <- stop exit (sells are always allowed)"
+            if any(f is x for x in res.stop_fills)
+            else ""
+        )
+        print(f"  {f.date}  {f.side.value:<4} {f.quantity} @ {f.price:.2f}{tag}")
+    print(
+        f"  days limit hit: {[str(d) for d in res.daily_limit_days]}   buys blocked: {res.daily_limit_blocked}"
+    )
+    if limit:
+        lines = Path("data/story17.log").read_text(encoding="utf-8").splitlines()
+        for ln in lines:
+            if "daily_limit_hit" in ln or ('"risk_decision"' in ln and '"approved": false' in ln):
+                print("  log:", ln[:170])
+    print()
+print(
+    "With the limit ON the buy decided on the loss day is rejected, and the next day's buy is allowed"
+)
+print(
+    "again with no human action. With it OFF, that first buy goes through and fills a day earlier."
+)
+
+print(
+    "\nSame idea, real data (RELIANCE.NS 2024, risk sizing with stops). Worst day was -1.41% (2024-06-04):"
+)
+print(f"{'daily limit':<14}{'final equity':>14}{'days hit':>10}{'buys blocked':>14}")
+for label, limit in [("3% (default)", 0.03), ("1%", 0.01), ("off", None)]:
+    setup_logging(level=logging.WARNING)
+    res = run_backtest(
+        symbol, df, MACrossover(10, 30), sizing="risk", risk=RiskManager(daily_loss_limit=limit)
+    )
+    hit = ", ".join(str(d) for d in res.daily_limit_days) or "-"
+    print(
+        f"{label:<14}{res.metrics.final_equity:>14,.2f}{len(res.daily_limit_days):>10}{res.daily_limit_blocked:>14}   {hit}"
+    )
+print(
+    "On this data the limit rarely matters: no buy signal fell on a bad day, so nothing was blocked."
+)
+print("\nKill switch vs daily limit:  kill switch = emergency stop, a person must reset();")
+print("daily limit = circuit breaker, only that day's buys are blocked and it lifts by itself.")

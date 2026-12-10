@@ -587,3 +587,59 @@ refusal of raw orders and buys. `tests/test_portfolio.py`: stop stored and clear
 `tests/test_events.py` and `tests/test_run_backtest.py`: the new fields and the report. I also checked the tests by
 breaking the code on purpose: ignoring the gap fails the gap test; removing the cancellation fails three tests;
 disabling stops fails six.
+
+## Chunk 17 — Daily loss limit (`risk/manager.py`, `engine.py`, CLI)
+
+**What I built:** A daily loss limit in the risk manager (default 3%, `--daily-loss-limit`, 0 = off). At each
+bar's close the engine compares equity with the previous close's equity (the day's starting equity). If the day
+lost *more than* the limit, buy orders decided on that bar are rejected with a reason, a `daily_limit_hit` entry
+is logged (day, start equity, equity, loss %, limit %), and the report shows how many days it triggered and how
+many buys it blocked. Sells and stop exits are always allowed. It lifts by itself the next day.
+
+**Key concepts:** circuit breaker vs emergency stop, risk limits as pre-trade checks, close-to-close daily P&L,
+"more than X%" boundary, limits that reset by construction (state keyed by date) vs limits that latch.
+
+**Daily loss limit vs kill switch (circuit breaker vs emergency stop):**
+| | Daily loss limit | Kill switch |
+|---|---|---|
+| Trigger | day loses more than X% of its starting equity | equity 20% below its peak, or tripped by hand |
+| Severity | a bad day, which is normal noise | something may be broken (strategy, data, bug) |
+| Effect | blocks new buys decided that day | blocks all new buys |
+| Reset | automatic, next day's first bar | manual only (`reset()`), a person decides |
+| Why | stops chasing losses after a bad day, then business as usual | a person must find out what went wrong first |
+Both always allow sells and stop exits (you must be able to reduce risk), and neither trips or clears the other
+(tested). If both apply, the kill-switch reason is shown.
+
+**Design decision and trade-off:** Daily bars show only the close, and an order decided at a close fills at the
+next open, so "rest of that day" cannot literally exist. The limit is measured at the close and blocks the buys
+decided on that bar, which would otherwise queue for the next open. The block is keyed on the order's date, so
+there is no flag to clear: the next day's orders simply carry a later date. Trade-off: it cannot react to a loss
+that happens and recovers inside one bar; with intraday data (v3) the same rule would act within the day. The
+boundary is strict (exactly 3.00% is fine), and the first bar is measured against the starting cash.
+
+**What the real data showed:** the worst day of the RELIANCE 2024 run was -1.41% (2024-06-04, election results),
+so the default 3% limit never triggers; at 1% it triggers on that one day but no buy signal fell on it, so
+nothing was blocked and the result is unchanged. A limit can be correct and still do nothing on a given dataset.
+
+**Likely interview questions:**
+- What is the difference between a daily loss limit and a kill switch? Circuit breaker vs emergency stop: scope,
+  trigger, and above all who resets it (see the table).
+- Why should the kill switch not reset itself? Automatic recovery could restart trading into the same failure;
+  restarting should be a deliberate, logged human decision. A daily pause is routine, so it can reset itself.
+- Why allow sells when a limit is hit? Blocking exits would trap you in the very position that is losing.
+- How would you implement this live? Track intraday equity against the day's opening equity on each tick or
+  bar, keep a per-day flag, and block order submission while it is set; reset at the session open.
+- What is the limitation of testing this on daily bars? Only the close is observed, so it can only block the
+  next order, not stop a loss in progress.
+
+**How it is tested:** `tests/test_risk_manager.py`: a hit blocks buys that day with the exact reason ("down 4.00%
+today, limit 3%"); exactly 3.00% is fine and 3.01% is a hit; sells are allowed the same day; the next day needs no
+reset; a day is counted once; off switch and bad values; default is 3%; it does not trip the kill switch, the kill
+switch answers first, and `reset()` leaves the day's limit alone. `tests/test_engine.py` (end to end, hand-checked):
+200 shares bought at 100, a gap open to 80 stops out at 80, equity 100,000 -> 96,000 (4.00% down); the buy decided on
+that day is rejected, the next day's buy is approved and fills at 80 (240 shares, 20% cap); the log has
+`daily_limit_hit` with those exact numbers; with the limit off the same buy goes through a day earlier; a second
+scenario where the previous close (105,000) differs from the starting cash proves the loss is measured from the
+previous close (4.76%). `tests/test_run_backtest.py`: the report line, the option, and bad values. I also broke the code on
+purpose four ways (wrong day-start equity, a limit that never lifts, no blocking, `<=` instead of `<`); the right
+tests failed each time.

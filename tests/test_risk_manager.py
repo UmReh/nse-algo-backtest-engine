@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -139,3 +139,81 @@ def test_risk_sized_order_is_capped_by_the_position_limit():
     d = RiskManager().review(order, 1000, p)
     assert qty_of(d) == 20 and "max position size" in d.reason  # 20% cap = 20,000 / 1,000
     assert d.approved.order.stop_price == 960
+
+
+# ---------------------------------------------------------------- daily loss limit (Chunk 17)
+def buy_on(day_offset: int, qty: int = 10) -> OrderEvent:
+    return OrderEvent("X", D + timedelta(days=day_offset), Side.BUY, qty)
+
+
+def test_daily_loss_limit_defaults_to_three_percent():
+    assert RiskManager().daily_loss_limit == 0.03
+
+
+def test_hit_blocks_buys_decided_that_day_with_the_numbers_in_the_reason():
+    risk = RiskManager()
+    risk.check_daily_loss(D, equity=96, day_start_equity=100)  # down 4%, limit 3%
+    d = risk.review(buy_on(0), 50, pf())
+    assert d.approved is None
+    assert d.reason == "rejected: daily loss limit (down 4.00% today, limit 3%)"
+    assert risk.daily_limit_days == [D] and risk.daily_limit_blocked == 1
+
+
+def test_loss_must_be_more_than_the_limit_exactly_three_percent_is_fine():
+    risk = RiskManager()
+    risk.check_daily_loss(D, equity=97, day_start_equity=100)  # exactly 3.00% down
+    assert risk.daily_limit_days == [] and qty_of(risk.review(buy_on(0), 50, pf())) == 10
+    risk.check_daily_loss(D, equity=96.99, day_start_equity=100)  # 3.01% down
+    assert risk.daily_limit_days == [D]
+
+
+def test_sells_are_still_allowed_on_the_day_the_limit_is_hit():
+    risk = RiskManager()
+    risk.check_daily_loss(D, 96, 100)
+    assert qty_of(risk.review(sell(10), 50, pf(holding=10))) == 10
+    assert risk.daily_limit_blocked == 0  # only buys count as blocked
+
+
+def test_the_limit_lifts_by_itself_the_next_day():
+    risk = RiskManager()
+    risk.check_daily_loss(D, 96, 100)
+    assert risk.review(buy_on(0), 50, pf()).approved is None  # same day: blocked
+    assert qty_of(risk.review(buy_on(1), 50, pf())) == 10  # next day: no reset call needed
+
+
+def test_a_day_is_counted_once_even_if_checked_again():
+    risk = RiskManager()
+    risk.check_daily_loss(D, 96, 100)
+    risk.check_daily_loss(D, 90, 100)  # worse, same day
+    assert risk.daily_limit_days == [D]
+    risk.check_daily_loss(D + timedelta(days=1), 90, 100)  # another bad day counts separately
+    assert len(risk.daily_limit_days) == 2
+
+
+def test_limit_can_be_turned_off_and_bad_values_are_rejected():
+    off = RiskManager(daily_loss_limit=None)
+    off.check_daily_loss(D, 50, 100)
+    assert off.daily_limit_days == [] and qty_of(off.review(buy_on(0), 50, pf())) == 10
+    for bad in (0, 1, -0.1):
+        with pytest.raises(ValueError):
+            RiskManager(daily_loss_limit=bad)
+
+
+def test_daily_limit_and_kill_switch_do_not_interfere():
+    risk = RiskManager()
+    risk.check_daily_loss(D, 96, 100)
+    assert not risk.killed  # a bad day is not an emergency
+    risk.check_equity(100)
+    risk.check_equity(79)  # the drawdown trips the kill switch, which is not a daily-limit hit
+    assert risk.killed and risk.daily_limit_days == [D]
+
+
+def test_kill_switch_reason_comes_first_and_its_reset_leaves_the_day_limit_alone():
+    risk = RiskManager()
+    risk.trip("manual")
+    risk.check_daily_loss(D, 96, 100)
+    assert risk.review(buy_on(0), 50, pf()).reason.startswith("kill switch on")
+    assert risk.daily_limit_blocked == 0  # the kill switch answered first
+    risk.reset()  # a person restarts trading, but the bad day is still bad
+    assert risk.review(buy_on(0), 50, pf()).reason.startswith("rejected: daily loss limit")
+    assert qty_of(risk.review(buy_on(1), 50, pf())) == 10  # and tomorrow is fine

@@ -411,3 +411,72 @@ def test_fixed_sizing_has_no_stops():
     assert r.stop_fills == [] and r.portfolio.positions == {
         "X": 100
     }  # still holding through the crash
+
+
+# ------------------------------------------------------------ daily loss limit (Chunk 17)
+# 200 shares are bought at 100 (equity 100,000 at that day's close). The next bar gaps open to 80:
+# the stop exits at 80, cash is 80,000 + 200 x 80 = 96,000, a 4% loss on the day (limit 3%).
+GAP_DAY = (80, 81, 79, 80)
+CALM_80 = (80, 81, 79.5, 80)
+
+
+def limit_run(**kwargs):
+    # buy signals on bar index 20, 22 (the loss day) and 23 (the day after)
+    plan = {22: SignalType.LONG, 23: SignalType.LONG}
+    return stop_run([QUIET, GAP_DAY, CALM_80, CALM_80, CALM_80], plan=plan, **kwargs)
+
+
+def test_daily_limit_blocks_the_buy_decided_on_the_loss_day_and_allows_the_next_days(tmp_path):
+    setup_logging(tmp_path / "a.log")
+    r = limit_run()
+    assert [(f.side.value, f.date, f.price, f.quantity) for f in r.fills] == [
+        ("BUY", day(21), 100, 200),
+        ("SELL", day(22), 80, 200),  # the stop exit is allowed on the loss day
+        ("BUY", day(24), 80, 240),  # decided on day 23, 20% cap: 0.2 x 96,000 / 80
+    ]
+    assert r.daily_limit_days == [day(22)] and r.daily_limit_blocked == 1
+    log = read_log(tmp_path / "a.log")
+    hit = next(e for e in log if e["event"] == "daily_limit_hit")
+    assert hit["data"] == {"date": str(day(22)), "start_equity": 100_000.0, "equity": 96_000.0,
+                           "loss_pct": 4.0, "limit_pct": 3.0}  # fmt: skip
+    decisions = [e["data"] for e in log if e["event"] == "risk_decision"]
+    on_loss_day = [d for d in decisions if d["date"] == str(day(22)) and not d["approved"]]
+    assert len(on_loss_day) == 1 and on_loss_day[0]["reason"].startswith(
+        "rejected: daily loss limit"
+    )
+    assert next(d for d in decisions if d["date"] == str(day(23)))["approved"] is True
+
+
+def test_without_the_daily_limit_the_same_buy_goes_through():
+    r = limit_run(risk=RiskManager(daily_loss_limit=None))
+    assert r.daily_limit_days == [] and r.daily_limit_blocked == 0
+    assert (r.fills[2].side.value, r.fills[2].date) == (
+        "BUY",
+        day(23),
+    )  # decided on day 22, filled day 23
+
+
+def test_a_calm_run_never_triggers_the_daily_limit():
+    r = stop_run([QUIET, QUIET, QUIET])
+    assert r.daily_limit_days == [] and r.daily_limit_blocked == 0
+
+
+def test_daily_limit_does_not_trip_the_kill_switch():
+    risk = RiskManager()
+    limit_run(risk=risk)
+    assert risk.daily_limit_days and not risk.killed  # a 4% day is a pause, not an emergency stop
+
+
+def test_daily_loss_is_measured_from_the_previous_close_not_from_the_starting_cash(tmp_path):
+    setup_logging(tmp_path / "a.log")
+    # day 21 closes at 125: equity 80,000 + 200 x 125 = 105,000. Day 22 closes at 100 (low 100 stays
+    # above the 96 stop): equity 100,000. That is 0% against the starting cash but 4.76% against
+    # the previous close, which is what counts.
+    r = stop_run([(100, 126, 99.5, 125), (125, 126, 100, 100), QUIET])
+    hit = next(e for e in read_log(tmp_path / "a.log") if e["event"] == "daily_limit_hit")
+    assert r.daily_limit_days == [day(22)] and r.stop_fills == []
+    assert (hit["data"]["start_equity"], hit["data"]["equity"], hit["data"]["loss_pct"]) == (
+        105_000.0,
+        100_000.0,
+        4.76,
+    )

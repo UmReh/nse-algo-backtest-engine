@@ -25,12 +25,23 @@ with slippage and costs like any exit. A buy whose bar opens at or below its sto
 is checked before the strategy each bar, so a stop and an MA exit on the same bar resolve in favour of the stop.
 `--no-stops` ignores the stops, to compare the same sizing with and without them. The report shows stop exits, and for an
 open position its average cost, stop and unrealised P&L.
+`--daily-loss-limit` (percent, default 3, `0` = off): if a day ends more than this far below its starting equity,
+buy orders decided that day are rejected; sells and stop exits are still allowed and the next day starts fresh.
 `--max-position` (default 0.20): the risk manager's cap on a position's value as a share of equity. With the default
 cap, `risk` sizing is usually cut back by the cap (on RELIANCE the 2% rule asks for 50-65% of equity), so the cap,
 not the 2% rule, decides the size; try `--max-position 0.6` to let the 2% rule govern.
 Step-by-step demo of every module: `.venv/Scripts/python scripts/demo.py`.
 
 ## Risk controls
+
+Two brakes that work differently on purpose:
+- **Daily loss limit (circuit breaker):** a day that loses more than the limit from its starting equity blocks new buys
+  decided that day, then lifts automatically the next day. One bad day is normal noise; the pause only stops us
+  chasing the loss. Logged as `daily_limit_hit`, and the report shows how many days it triggered.
+- **Kill switch (emergency stop):** described below. It needs a person to investigate and reset it.
+
+On daily bars the loss can only be measured at the close, and an order decided at the close fills at the next open, so
+"blocked that day" means "buys decided on that day's bar". With intraday data it would block within the day.
 
 Every order goes through the risk manager (max position size, cash check). The kill switch latches:
 once tripped (manually or by a 20% drawdown from the equity peak) it blocks all new buying until
@@ -53,3 +64,5 @@ engine never resets it by itself. Sells stay allowed so open positions can be cl
   that crashes through it intraday, so real fills on violent days would be worse than shown. The planned stop is fixed
   at the signal close and is not re-based on the actual fill price, so a gap-up entry risks more than the planned 2%
   (the log shows planned and actual risk for every risk-sized buy).
+- The daily loss limit is measured close to close (previous close's equity to today's close), not intraday, so it
+  cannot react to a loss that happens and recovers within one bar.
