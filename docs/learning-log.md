@@ -362,3 +362,60 @@ fetcher, then `main([...])` called directly): normal run prints the report and w
 unknown symbol, missing database, bad rows in the database and invalid windows each give a one-line
 error and exit code 1; two identical runs give identical output and logs. Plus the ingest
 regression test for whole-number prices.
+
+## Chunk 13 — Precision and logging hygiene (`ingest.py`, `engine.py`, `scripts/normalise_prices.py`)
+
+**What I built:** Prices are normalised to 2 decimals where they enter the system (`fetch_bars`);
+engine log entries round prices and money to 2 decimals; `scripts/normalise_prices.py` repairs rows
+stored earlier (idempotent: second run changes 0 rows); tests pin the exact round trip and the
+handler count. The `ingest.py` docstring now states what the stored prices really are.
+
+**Interview story: how I traced a precision issue to its source instead of hiding it.** Logs showed
+prices like 1460.0999755859375, which smelled like float32. Rounding only for display would have
+hidden it while the engine kept trading on noisy numbers. So I traced one value through every stage:
+
+| Stage | dtype | Value for the 2024-04-05 close |
+|---|---|---|
+| yfinance raw output | float64 | 1460.0999755859375 |
+| `fetch_bars` output | float64 | 1460.0999755859375 |
+| SQLite column (REAL) | float64 | 1460.0999755859375 |
+| `load_bars` | float64 | 1460.0999755859375 |
+
+Everything in our code was already float64; the value is exactly float32(1460.10) widened to float64,
+so the precision was lost upstream, in Yahoo's data. "Keep float64 end to end" could not fix that.
+The right fix is to normalise at the boundary: NSE ticks are 0.05 (0.01 for some stocks), so rounding
+to 2 decimals loses nothing real. Display-only rounding would have been the wrong tool.
+
+**Same discipline on the second report ("duplicate log handlers"):** I checked before fixing. Calling
+`setup_logging` three times left exactly one console and one file handler, so the code was already
+idempotent. The repeated console lines were the demo running the logger twice on purpose to compare
+checksums. The fix was a test that pins the handler count and a label in the demo, not a code change.
+
+**Numbers changed slightly after price normalisation:** on the stored RELIANCE.NS 2024 data, final
+equity moved from 99,127.01 to 99,127.04, the first closed trade from -230.94 to -230.91, and the
+first buy fill from 1463.71 to 1463.70 (the first trade's entry price). Return, drawdown, Sharpe,
+trade count, win rate and all other trades are unchanged. The tiny shift is exactly the float32 noise
+removed.
+
+**Key concepts:** normalise data at the boundary, float32 vs float64, tick size, idempotent repair
+scripts, diagnosing before fixing, round only for presentation.
+
+**Design decision and trade-off:** Normalising at `fetch_bars` (not `save_bars`) cleans only the real
+Yahoo source and keeps storage faithful to whatever it is given. Trade-off: rows stored earlier keep
+the noise until `normalise_prices.py` is run, because `INSERT OR IGNORE` never overwrites. Rounding to
+2 decimals would be wrong for an instrument with a finer tick than 0.01.
+
+**Likely interview questions:**
+- How did you find where the float noise came from? Traced one value through each stage and compared
+  dtype and repr; it was already noisy in the raw API output, so it was an upstream data property.
+- Why not just round when printing? The engine would still compute on noisy prices and equality
+  checks against real tick prices would fail; display rounding hides the issue instead of fixing it.
+- How do you repair data that was stored before a fix? An idempotent script that only touches rows
+  that need it and reports how many changed, so running it twice is safe and verifiable.
+
+**How it is tested:** `tests/test_ingest.py`: a price of 1460.10 round-trips exactly (`==`), and a
+fake Yahoo response with float32-noised values is stored as exactly 1460.10 (fails without the fix).
+`tests/test_normalise_prices.py`: noisy rows are rounded (2 changed), a second run changes 0, a missing
+database is a clear error. `tests/test_engine.py`: every float in the log is rounded to 2 decimals
+while the real fill price stays unrounded (fails without the fix). `tests/test_logging_setup.py`:
+repeated setup leaves exactly one console and one file handler.

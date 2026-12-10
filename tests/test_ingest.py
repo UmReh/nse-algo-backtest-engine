@@ -65,3 +65,32 @@ def test_whole_number_prices_are_stored_as_numbers_not_bytes(tmp_path):
             "real",
             "real",
         )
+
+
+def test_a_stored_price_round_trips_exactly(tmp_path):
+    df = fake_bars(["2024-01-01"], close=1460.10)
+    run(tmp_path, df)
+    with sqlite3.connect(tmp_path / "m.db") as conn:
+        assert conn.execute("SELECT close FROM bars").fetchone()[0] == 1460.10  # exact, not approx
+
+
+def test_float32_noise_from_yahoo_is_normalised_to_two_decimals(tmp_path, monkeypatch):
+    noisy = 1460.0999755859375  # float32(1460.10) widened to float64, as Yahoo delivers it
+
+    class FakeTicker:
+        def __init__(self, symbol):
+            pass
+
+        def history(self, start, end, auto_adjust):
+            assert auto_adjust is False
+            idx = pd.to_datetime(["2024-04-05"]).tz_localize("Asia/Kolkata")
+            return pd.DataFrame(
+                {"Open": noisy, "High": noisy + 5, "Low": noisy - 5, "Close": noisy, "Volume": 7},
+                index=idx,
+            )
+
+    monkeypatch.setattr("engine.data.ingest.yf.Ticker", FakeTicker)
+    ingest("X.NS", "2024-04-01", "2024-04-10", tmp_path / "m.db")  # uses the real fetch_bars
+    with sqlite3.connect(tmp_path / "m.db") as conn:
+        row = conn.execute("SELECT open, high, low, close FROM bars").fetchone()
+    assert row == (1460.10, 1465.10, 1455.10, 1460.10)

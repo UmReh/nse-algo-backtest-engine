@@ -48,12 +48,14 @@ def run_backtest(
     fills: list[FillEvent] = []
 
     while (bar := feed.next_bar()) is not None:
-        log_event(log, "market", date=bar.date, symbol=symbol, open=bar.open, close=bar.close)
+        # Prices and money are rounded to 2 decimals in the log only; calculations keep full precision.
+        log_event(log, "market", date=bar.date, symbol=symbol,
+                  open=round(bar.open, 2), close=round(bar.close, 2))  # fmt: skip
         for fill in broker.on_bar(bar):  # orders from earlier bars fill at this bar's open
             portfolio.on_fill(fill)
             fills.append(fill)
             log_event(log, "fill", date=fill.date, side=fill.side.value, qty=fill.quantity,
-                      price=fill.price, commission=fill.commission)  # fmt: skip
+                      price=round(fill.price, 2), commission=round(fill.commission, 2))  # fmt: skip
         portfolio.on_bar(bar)
         risk.check_equity(portfolio.equity)
 

@@ -156,3 +156,19 @@ def test_runs_are_deterministic_including_log_files(tmp_path):
     text = (tmp_path / "one.log").read_text(encoding="utf-8")
     for event in ["market", "signal", "order", "risk_decision", "fill"]:
         assert f'"event": "{event}"' in text
+
+
+def test_log_entries_round_prices_and_money_to_two_decimals(tmp_path):
+    import json
+
+    setup_logging(tmp_path / "a.log")
+    scaled = flat([c * 1.0123456789 for c in ZIGZAG])  # prices with many decimals
+    r = run_backtest("X", scaled, MACrossover(2, 3))
+    assert r.fills and r.fills[0].price != round(r.fills[0].price, 2)  # real values stay unrounded
+    floats = [
+        v
+        for line in (tmp_path / "a.log").read_text(encoding="utf-8").splitlines()
+        for v in json.loads(line).get("data", {}).values()
+        if isinstance(v, float)
+    ]
+    assert floats and all(v == round(v, 2) for v in floats)

@@ -285,6 +285,7 @@ print("Console view while the run happens:\n")
 logged_run("data/demo_run1.log")
 print("\nThe same events as written to data/demo_run1.log (one JSON object per line):\n")
 print(Path("data/demo_run1.log").read_text(encoding="utf-8"))
+print("Second run, same events, to compare checksums (these console lines repeat on purpose):\n")
 logged_run("data/demo_run2.log")
 h1, h2 = (
     hashlib.sha256(Path(f"data/demo_run{i}.log").read_bytes()).hexdigest()[:16] for i in (1, 2)

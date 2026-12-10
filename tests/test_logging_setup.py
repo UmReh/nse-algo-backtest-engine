@@ -73,3 +73,12 @@ def test_missing_folder_is_created_and_console_is_readable(tmp_path, capsys):
     log_event(log, "fill", price=100)
     assert (tmp_path / "deep" / "dir" / "a.log").exists()
     assert capsys.readouterr().out.strip() == "INFO    fill price=100"
+
+
+def test_repeated_setup_leaves_exactly_one_console_and_one_file_handler(tmp_path):
+    for _ in range(3):
+        setup_logging(tmp_path / "a.log")
+    handlers = logging.getLogger("engine").handlers
+    assert sum(type(h) is logging.StreamHandler for h in handlers) == 1  # console
+    assert sum(type(h) is logging.FileHandler for h in handlers) == 1
+    assert len(handlers) == 2

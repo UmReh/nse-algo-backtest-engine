@@ -1,8 +1,9 @@
 """Download daily bars from yfinance into SQLite.
 
 Backtests read only from the database, never the network, so a run is repeatable.
-Prices are stored unadjusted (auto_adjust=False): adjusted prices bake dividends
-and splits into history and can distort a simple backtest.
+We store Yahoo's `Close` (auto_adjust=False), which is adjusted for splits and bonuses
+(e.g. RELIANCE's 1:1 bonus in Oct 2024 is already applied to earlier prices) but NOT for
+dividends. So share counts differ from what was really tradeable; returns and signals are fine.
 """
 
 import sqlite3
@@ -12,7 +13,8 @@ from pathlib import Path
 import pandas as pd
 import yfinance as yf
 
-COLUMNS = ["open", "high", "low", "close", "volume"]
+PRICES = ["open", "high", "low", "close"]
+COLUMNS = [*PRICES, "volume"]
 
 
 def init_db(conn: sqlite3.Connection) -> None:
@@ -30,6 +32,9 @@ def fetch_bars(symbol: str, start: str, end: str) -> pd.DataFrame:
     raw = yf.Ticker(symbol).history(start=start, end=end, auto_adjust=False)
     df = raw.rename(columns=str.lower)[COLUMNS]
     df.index = pd.to_datetime(df.index).tz_localize(None).normalize()
+    # Yahoo delivers prices that are float32 values widened to float64 (1460.10 arrives as
+    # 1460.0999755859375). NSE ticks are 0.05 (0.01 for some stocks), so 2 decimals loses nothing real.
+    df[PRICES] = df[PRICES].round(2)
     return df
 
 
