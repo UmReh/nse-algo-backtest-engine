@@ -61,6 +61,10 @@ class BacktestResult:
     daily_limit_days: list[date] = field(default_factory=list)  # days the daily loss limit was hit
     daily_limit_blocked: int = 0  # buy orders rejected because of it
     symbols: list[str] = field(default_factory=list)  # every symbol that was run, sorted
+    position_cap_blocked: int = 0  # buys rejected because the open-position cap was reached
+    invested_cap_limited: int = 0  # buys resized or rejected by the total-invested cap
+    killed: bool = False  # the kill switch was on at the end of the run
+    kill_reason: str = ""
 
 
 def _round(x: float | None) -> float | None:
@@ -256,6 +260,7 @@ def run_portfolio(
     return BacktestResult(
         metrics, portfolio, fills, stop_fills, len(broker.cancelled),
         list(risk.daily_limit_days), risk.daily_limit_blocked, list(feed.symbols),
+        risk.position_cap_blocked, risk.invested_cap_limited, risk.killed, risk.kill_reason,
     )  # fmt: skip
 
 

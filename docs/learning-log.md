@@ -808,3 +808,59 @@ signalling and 3 slots, D, B and A are bought (50, 100, 100 shares) and C is rej
 everyone falls back to alphabetical; swapping the rule changes who gets slots; a 20% fall in A (equity -4%) blocks B's buy on
 the same date (portfolio-wide daily limit). Mutation checks (pending buys ignored, reserved cash ignored in the invested cap,
 alphabetical instead of ranked, most volatile first, sells blocked by the cap) were each caught.
+
+## Chunk 19c — Multi-symbol CLI and report (`runner.py`, `summary.py`, `scripts/run_backtest.py`)
+
+**What I built:** `run_backtest.py` takes several symbols. A new `engine.runner.run_config(RunConfig)` does everything between
+"inputs" and "results" (ingest each symbol, load, quality checks per symbol, engine run, trade list) and returns a `RunOutput`;
+failures are `RunError` with a one-line message. A new `engine.summary.summarize` produces per-symbol rows (closed trades, win
+rate, net P&L, commissions, stop exits, exposure, the symbol's own buy-and-hold, open shares, unrealised P&L) and portfolio totals.
+The CLI only parses, calls and prints. New options: `--max-positions` and `--max-invested`. One trade log covers all symbols.
+
+**Key concepts:** separating orchestration from presentation, a single entry point reused by every front end, reconciliation
+(per-part numbers must add up to the whole), exposure per instrument, benchmark choice (equal-weight buy and hold).
+
+**Design decision and trade-off:**
+- *The runner is the one place experiments are run.* The CLI and (next) the web API call the same function, so they cannot disagree;
+  neither contains trading logic. Cost: a refactor of a working CLI, protected by its 28 existing tests plus the real-data check
+  (RELIANCE alone still gives 97,350.46, the trade log is byte-identical and the report text is identical).
+- *Summary numbers are derived from the trade list and must reconcile:* per-symbol net P&L sums to the portfolio's closed-trade P&L,
+  and final equity = start + closed net P&L + unrealised P&L of what is still open (tested with costs and an open position, and
+  on the real 4-stock run: -5,000.46 closed + -298.08 open = -5,298.54 = 94,701.46 - 100,000).
+- *Per-symbol exposure* = dates on which the symbol was held at the close / all portfolio dates: entry date through the day before the
+  exit (an open trade also counts the last date). An independent rebuild from entry and exit dates reproduces the portfolio exposure.
+- *Trade-log name:* single symbol unchanged; several symbols `trades_portfolio_<SYM+SYM>_<start>_<end>.csv` (over 4 symbols: first three
+  plus `+Nmore`), so different symbol sets never overwrite each other.
+- *Bad data or no data in any symbol stops the run and names the symbol* (consistent with the earlier strictness).
+
+**Real 4-stock run (RELIANCE, TCS, HDFCBANK, INFY; 2024-01-01 to 2025-01-01; MA 10/30, risk sizing 2% with ATR stops, defaults):**
+| | |
+|---|---|
+| Final equity | 94,701.46 (return -5.30%), max drawdown 6.51%, Sharpe -1.08 |
+| Closed trades | 13, win rate 23%, 7 stop exits; INFY still open (10 shares, unrealised -298.08) |
+| Exposure | 70% of dates with any position; on average 20.3% of equity invested |
+| Equal-weight buy and hold | +6.72% (RELIANCE -6.15%, TCS +7.44%, HDFCBANK +4.40%, INFY +21.18%) |
+| Net P&L by symbol | HDFCBANK -2,795.55 (4 trades), INFY -1,708.56 (2), RELIANCE -2,522.04 (4), TCS +2,025.70 (3) |
+| Risk events | daily loss limit 0 days, position cap blocked 0, invested cap limited 1 buy, kill switch not triggered |
+Reading it honestly: a trend-following MA crossover with tight ATR stops lost money in a year where buy and hold gained, and INFY's
++21% was missed because both trades were stopped out. That is one year and 13 trades: it shows the machinery works, not that the
+strategy is bad or good. RELIANCE alone lost 2,649.54 when run by itself and 2,522.04 inside the portfolio: position sizes depend on
+the shared equity, so a symbol's result is not independent of the others.
+
+**Likely interview questions:**
+- How do you keep the CLI, API and any UI consistent? One orchestration function that all of them call; they only parse inputs and
+  display outputs.
+- How do you check a multi-instrument report is right? Reconcile: the parts must sum to the whole (trades, P&L, equity identity),
+  and an independent recomputation (exposure from entry/exit dates) must match.
+- Is equal-weight buy and hold a fair benchmark? It is context, not a like-for-like comparison: it is 100% invested and rebalancing-free,
+  while the strategy is invested 20% of the time on average.
+
+**How it is tested:** `tests/test_runner.py`: bars, warnings and trades per symbol; duplicates run once; one symbol through the runner equals
+the engine directly; errors name the problem (no data for NOPE.NS, no database, no symbols, invalid settings, bad data names Y.NS);
+the download step reports rows per symbol and wraps failures. `tests/test_summary.py`: the two-symbol story by hand (A +600, B +768,
+exposure 40% each, buy and hold 8% and 14%, equal-weight 11%, portfolio exposure 60%); per-symbol sums equal the portfolio; the
+equity identity holds with costs and an open position; exposure rebuilt independently matches; the CSV net P&L sum equals the
+portfolio's closed trades across symbols. `tests/test_run_backtest.py`: a two-symbol CLI run (rows, totals, risk events), the CSV and
+the report reconcile with the runner, default portfolio file name, per-symbol warnings (`warning [X.NS]:`), a symbol without data is
+named, `--max-positions` really limits, and the new options are validated. Mutation checks (exposure missing the open trade's last
+date, the runner ignoring the position cap, the trade list built from one symbol's price) were each caught.

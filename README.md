@@ -12,6 +12,7 @@ No real broker connection and no real money: this is a learning and portfolio pr
 python -m venv .venv            # Python 3.11+ (on Windows: py -3.11 -m venv .venv)
 .venv/Scripts/python -m pip install -e .
 .venv/Scripts/python scripts/run_backtest.py RELIANCE.NS --start 2024-01-01 --end 2025-01-01
+.venv/Scripts/python scripts/run_backtest.py RELIANCE.NS TCS.NS HDFCBANK.NS INFY.NS   # several symbols, one portfolio
 .venv/Scripts/python -m pytest -q
 ```
 
@@ -27,12 +28,20 @@ is checked before the strategy each bar, so a stop and an MA exit on the same ba
 open position its average cost, stop and unrealised P&L.
 `--daily-loss-limit` (percent, default 3, `0` = off): if a day ends more than this far below its starting equity,
 buy orders decided that day are rejected; sells and stop exits are still allowed and the next day starts fresh.
-`--max-position` (default 0.20): the risk manager's cap on a position's value as a share of equity. With the default
+`--max-positions N` (default 3, `0` = off) and `--max-invested PCT` (default 60, `0` = off) are the portfolio-wide caps for
+several symbols. `--max-position` (default 0.20, ONE symbol's cap): the risk manager's cap on a position's value as a share of equity. With the default
 cap, `risk` sizing is usually cut back by the cap (on RELIANCE the 2% rule asks for 50-65% of equity), so the cap,
 not the 2% rule, decides the size; try `--max-position 0.6` to let the 2% rule govern.
 Step-by-step demo of every module: `.venv/Scripts/python scripts/demo.py`.
 
-## Multiple symbols (engine ready; command line comes next)
+## Multiple symbols
+
+Pass several symbols to `run_backtest.py`: every symbol is ingested, data-quality warnings are shown per symbol, and the
+report has a per-symbol table (trades, win rate, net P&L, exposure, stop exits, the symbol's own buy-and-hold, open shares)
+plus portfolio totals and a risk-events block (daily limit, position cap, invested cap, kill switch). One trade log covers
+all symbols: `data/trades_portfolio_<SYM+SYM...>_<start>_<end>.csv`. The CLI is a thin layer over `engine.runner.run_config`
+and `engine.summary.summarize`, so any other front end gets the same numbers.
+
 
 `engine.engine.run_portfolio({symbol: bars, ...}, strategy_factory)` runs several stocks on one shared cash balance.
 The loop goes one **date** at a time: first everything that happened that date in every symbol (fills at the open,

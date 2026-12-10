@@ -208,3 +208,109 @@ def test_default_trade_log_path_is_safe_for_odd_symbols():
     assert cli.default_trade_log_path("^NSEI", "2024-01-01", "2025-01-01") == (
         "data/trades__NSEI_2024-01-01_2025-01-01.csv"
     )
+
+
+# ------------------------------------------------------------ several symbols (Chunk 19c)
+@pytest.fixture
+def db2(tmp_path):
+    from test_runner import make_db
+
+    return make_db(tmp_path / "two.db", {"X.NS": ZIGZAG, "Y.NS": [c * 5 for c in ZIGZAG]})
+
+
+def run2(db, tmp_path, *extra, symbols=("X.NS", "Y.NS")):
+    args = [*symbols, "--db", str(db), "--offline", "--end", "2024-03-01", "--short", "2", "--long", "3",
+            "--sizing", "fixed", "--log-file", str(tmp_path / "run.log"),
+            "--trade-log", str(tmp_path / "trades.csv"), *extra]  # fmt: skip
+    return cli.main(args)
+
+
+def test_two_symbol_run_prints_per_symbol_rows_and_portfolio_totals(db2, tmp_path, capsys):
+    assert run2(db2, tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "Portfolio backtest: 2 symbols (X.NS, Y.NS)" in out and "one shared cash balance" in out
+    assert "Per symbol" in out and "Portfolio totals" in out and "Risk events" in out
+    rows = {
+        line.split()[0]: line for line in out.splitlines() if line.startswith(("X.NS ", "Y.NS "))
+    }
+    assert set(rows) == {"X.NS", "Y.NS"}
+    assert "(sum)" in out and "Kill switch: not triggered" in out
+
+
+def test_per_symbol_numbers_in_the_report_add_up_to_the_portfolio_and_the_csv(
+    db2, tmp_path, capsys
+):
+    import csv
+
+    from engine.runner import RunConfig, run_config
+
+    assert run2(db2, tmp_path) == 0
+    out = capsys.readouterr().out
+    reference = run_config(RunConfig(symbols=("X.NS", "Y.NS"), end="2024-03-01", short=2, long=3,
+                                     sizing="fixed", db=str(db2), offline=True))  # fmt: skip
+    sum_line = next(line for line in out.splitlines() if line.startswith("(sum)"))
+    printed_total = float(sum_line.split()[2].replace(",", ""))  # trades, then net P&L
+    assert printed_total == pytest.approx(sum(reference.result.portfolio.closed_trades), abs=0.01)
+    with open(tmp_path / "trades.csv", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    closed = [float(r["net_pnl"]) for r in rows if r["exit_reason"] != "open"]
+    assert {r["symbol"] for r in rows} == {"X.NS", "Y.NS"}  # one CSV covers all symbols
+    assert sum(closed) == pytest.approx(sum(reference.result.portfolio.closed_trades), abs=0.01)
+    assert len(closed) == reference.result.metrics.num_trades
+
+
+def test_portfolio_trade_log_default_name_has_portfolio_symbols_and_dates(
+    db2, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    args = ["X.NS", "Y.NS", "--db", str(db2), "--offline", "--start", "2024-01-01", "--end", "2024-03-01",
+            "--short", "2", "--long", "3", "--sizing", "fixed", "--log-file", str(tmp_path / "run.log")]  # fmt: skip
+    assert cli.main(args) == 0
+    assert (tmp_path / "data" / "trades_portfolio_X.NS+Y.NS_2024-01-01_2024-03-01.csv").exists()
+
+
+def test_default_trade_log_names_for_one_few_and_many_symbols():
+    d = cli.default_trade_log_path
+    assert (
+        d("RELIANCE.NS", "2024-01-01", "2025-01-01")
+        == "data/trades_RELIANCE.NS_2024-01-01_2025-01-01.csv"
+    )
+    assert d(["RELIANCE.NS"], "2024-01-01", "2025-01-01") == d(
+        "RELIANCE.NS", "2024-01-01", "2025-01-01"
+    )
+    assert d(["A.NS", "B.NS"], "s", "e") == "data/trades_portfolio_A.NS+B.NS_s_e.csv"
+    assert (
+        d(["A", "B", "C", "D", "E", "F"], "s", "e") == "data/trades_portfolio_A+B+C+3more_s_e.csv"
+    )
+
+
+def test_data_quality_warnings_are_shown_per_symbol_when_several(db2, tmp_path, capsys):
+    assert run2(db2, tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "warning [X.NS]:" in out and "warning [Y.NS]:" in out
+    assert run(db2, tmp_path) == 0  # a single symbol keeps the old, untagged format
+    assert "warning: 2024-" in capsys.readouterr().out
+
+
+def test_a_symbol_without_data_stops_the_run_and_is_named(db2, tmp_path, capsys):
+    assert run2(db2, tmp_path, symbols=("X.NS", "NOPE.NS")) == 1
+    assert "no data for NOPE.NS" in capsys.readouterr().err
+
+
+def test_max_positions_option_limits_how_many_symbols_are_held(db2, tmp_path, capsys):
+    assert run2(db2, tmp_path, "--max-positions", "1") == 0
+    blocked = next(
+        x for x in capsys.readouterr().out.splitlines() if "Max open positions: blocked" in x
+    )
+    assert (
+        "blocked 0" not in blocked
+    )  # both symbols signal on the same dates: the second is turned away
+    assert run2(db2, tmp_path, "--max-positions", "0") == 0  # 0 = off
+    assert "blocked 0 buy order(s)" in capsys.readouterr().out
+
+
+def test_new_limit_options_are_validated(db2, tmp_path, capsys):
+    assert run2(db2, tmp_path, "--max-positions", "-1") == 1
+    assert "--max-positions" in capsys.readouterr().err
+    assert run2(db2, tmp_path, "--max-invested", "150") == 1
+    assert "--max-invested" in capsys.readouterr().err

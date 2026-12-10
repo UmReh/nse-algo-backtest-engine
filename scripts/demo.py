@@ -942,3 +942,46 @@ print(
     f"  {symbol}: final equity {old.metrics.final_equity:,.2f} (Chunk 18: 97,350.46), {old.metrics.num_trades} trades,"
     f" {len(old.stop_fills)} stop exits"
 )
+
+title("Chunk 19c: several symbols from the command line (runner + summary)")
+from engine.runner import RunConfig, run_config
+from engine.summary import summarize
+
+print(
+    "The CLI is now thin: it calls engine.runner.run_config (ingest, load, quality, engine, trades) and prints"
+)
+print(
+    "engine.summary.summarize. Here the same two calls on the symbols stored in the database (offline):\n"
+)
+stored = [
+    s
+    for s in ("RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "INFY.NS")
+    if s in {r[0] for r in sqlite3.connect(DB).execute("SELECT DISTINCT symbol FROM bars")}
+]
+if len(stored) >= 2:
+    setup_logging(level=logging.WARNING)
+    run_out = run_config(
+        RunConfig(symbols=tuple(stored), start=start, end=end, db=DB, offline=True)
+    )
+    sm = summarize(run_out)
+    print(
+        f"{'symbol':<14}{'trades':>7}{'win rate':>10}{'net P&L':>12}{'exposure':>10}{'buy&hold':>10}"
+    )
+    for r in sm.symbols:
+        print(
+            f"{r.symbol:<14}{r.trades:>7}{r.win_rate:>10.0%}{r.net_pnl:>12,.2f}{r.exposure:>10.0%}{r.buy_and_hold:>10.2%}"
+        )
+    net = sum(r.net_pnl for r in sm.symbols)
+    unreal = sum(r.unrealised_pnl for r in sm.symbols)
+    print(
+        f"\nCheck: closed net P&L {net:,.2f} + unrealised {unreal:,.2f} = {net + unreal:,.2f};"
+        f" final equity - start = {sm.metrics.final_equity - 100_000:,.2f}"
+    )
+    print(
+        f"Portfolio: final equity {sm.metrics.final_equity:,.2f}, return {sm.metrics.total_return:.2%}, "
+        f"max drawdown {sm.metrics.max_drawdown:.2%}, {sm.metrics.num_trades} closed trades"
+    )
+else:
+    print(
+        "(store at least two symbols first: run_backtest.py RELIANCE.NS TCS.NS HDFCBANK.NS INFY.NS)"
+    )
