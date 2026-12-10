@@ -788,7 +788,7 @@ for h in logging.getLogger("engine").handlers:
         h.setLevel(logging.WARNING)
 r = run_portfolio({"A": ohlc_frame(flat_a), "B": ohlc_frame(flat_b)}, plans_for({"A": {0: L}, "B": {0: L}}),
                   initial_cash=10_000, broker=SimBroker(0, 0, 0), position_fraction=1.0,
-                  risk=RiskManager(max_position_pct=1.0))  # fmt: skip
+                  risk=RiskManager(max_position_pct=1.0, max_total_invested=None))  # fmt: skip
 for ln in Path(log_path).read_text(encoding="utf-8").splitlines():
     if '"risk_decision"' in ln:
         d = __import__("json").loads(ln)["data"]
@@ -851,4 +851,94 @@ old = run_backtest(symbol, df, MACrossover(10, 30), sizing="risk")
 print(
     f"  {symbol} risk sizing: final equity {old.metrics.final_equity:,.2f} (Chunk 18: 97,350.46), "
     f"{old.metrics.num_trades} trades, {len(old.stop_fills)} stop exits"
+)
+
+title("Chunk 19b: portfolio-level caps and fair allocation")
+import json as _json
+
+
+def calm_frame(price, rng, n=24):
+    return ohlc_frame({i: (price, price + rng / 2, price - rng / 2, price) for i in range(n)})
+
+
+def run_logged(frames, plans, **kw):
+    quiet_log("data/story19b.log")
+    res = run_portfolio(frames, plans_for(plans), broker=SimBroker(0, 0, 0), **kw)
+    events = [
+        _json.loads(x) for x in Path("data/story19b.log").read_text(encoding="utf-8").splitlines()
+    ]
+    return res, events
+
+
+def show_decisions(events):
+    for e in events:
+        if e["event"] == "buy_ranking":
+            vol = {
+                s: (f"{v:.0%}" if v is not None else "n/a")
+                for s, v in e["data"]["volatility"].items()
+            }
+            print(f"  ranking ({e['data']['rule']}): {e['data']['order']}   volatility {vol}")
+        if e["event"] == "risk_decision" and "symbol" in e["data"]:
+            d = e["data"]
+            print(
+                f"    {d['symbol']}: {'approved' if d['approved'] else 'REJECTED'}  {d['reason']}"
+            )
+
+
+four = {
+    "A": calm_frame(100, 4),
+    "B": calm_frame(100, 2),
+    "C": calm_frame(50, 2),
+    "D": calm_frame(200, 2),
+}
+all_buy = {s: {20: L} for s in "ABCD"}
+print("A) Four symbols all signal a buy on the same date; the portfolio allows 3 open positions.")
+print("   Volatility = ATR / close: D 1%, B 2%, A 4%, C 4% (A and C tie, alphabetical decides).\n")
+res, ev = run_logged(four, all_buy)
+show_decisions(ev)
+print(f"  -> bought: {sorted((f.symbol, f.quantity) for f in res.fills)}")
+alpha, _ = run_logged(four, all_buy, buy_priority=lambda c: (c.symbol,))
+print(
+    f"  for comparison, plain alphabetical order would have bought {sorted(f.symbol for f in alpha.fills)}"
+    " and shut out D, the calmest stock."
+)
+
+print("\nB) Pending buys count: A and B are already held; C and D signal two days later (cap 3)")
+res, ev = run_logged(four, {"A": {20: L}, "B": {20: L}, "C": {22: L}, "D": {22: L}})
+late = [e for e in ev if e["event"] == "risk_decision" and e["data"]["date"] == "2024-01-23"]
+for e in late:
+    d = e["data"]
+    print(f"    {d['symbol']}: {'approved' if d['approved'] else 'REJECTED'}  {d['reason']}")
+print("  D takes the last slot (it is still only PENDING), which is enough to turn C away.")
+
+print("\nC) Total invested cap 15%: two equally volatile symbols, 10% of equity each is requested")
+pair = {"A": calm_frame(100, 2), "B": calm_frame(50, 1)}
+res, ev = run_logged(
+    pair,
+    {"A": {20: L}, "B": {20: L}},
+    risk=RiskManager(max_total_invested=0.15, max_open_positions=None),
+)
+show_decisions(ev)
+print(
+    "  A reserves 100 x 100 x 1.02 = 10,200; room left = 15,000 - 10,200 = 4,800 = 96 shares of B at 50."
+)
+
+print(
+    "\nD) A loss in one symbol blocks a buy in another on the same date (daily loss limit, portfolio-wide)"
+)
+a = ohlc_frame({0: (100, 101, 99, 100), 1: (100, 101, 79, 80), 2: (80, 81, 79, 80)})
+b = ohlc_frame({i: (50, 51, 49, 50) for i in range(3)})
+res, ev = run_logged({"A": a, "B": b}, {"A": {0: L}, "B": {1: L}}, position_fraction=0.2)
+hit = next(e["data"] for e in ev if e["event"] == "daily_limit_hit")
+print(
+    f"  A fell 20% on day 1: equity {hit['start_equity']:,.0f} -> {hit['equity']:,.0f} (-{hit['loss_pct']}%, limit {hit['limit_pct']:g}%)"
+)
+show_decisions([e for e in ev if e["event"] == "risk_decision" and e["data"].get("symbol") == "B"])
+
+print("\nE) Regression: the single-symbol real run is unchanged")
+setup_logging(level=logging.WARNING)
+old = run_backtest(symbol, df, MACrossover(10, 30), sizing="risk")
+print(
+    f"  {symbol}: final equity {old.metrics.final_equity:,.2f} (Chunk 18: 97,350.46), {old.metrics.num_trades} trades,"
+    f" {len(old.stop_fills)} stop exits"
 )

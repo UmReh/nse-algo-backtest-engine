@@ -38,8 +38,15 @@ Step-by-step demo of every module: `.venv/Scripts/python scripts/demo.py`.
 The loop goes one **date** at a time: first everything that happened that date in every symbol (fills at the open,
 stop checks), then all prices are marked, ONE equity point is recorded, and the kill switch and daily loss limit look
 at the whole portfolio; only then does each symbol's strategy see its bar and place orders. Rules worth knowing:
-- Symbols are handled in alphabetical order within a date, so on a date when several want cash the earlier symbol gets
-  first call (deterministic, but arbitrary).
+- **Who gets capital first:** on a date when several symbols signal a buy, exits are reviewed first, then the buys are
+  ranked by `engine.ranking.lowest_volatility_first` (ATR / close, calmest first, alphabetical on ties; a symbol whose ATR
+  is not known yet ranks last). The rule is one function and is swappable via `run_portfolio(..., buy_priority=...)`.
+  The `buy_ranking` log entry shows the order and each symbol's volatility.
+- **Portfolio-level risk** (on top of the per-symbol position cap): `max_open_positions` (default 3; approved but unfilled
+  buys count) and `max_total_invested` (default 60% of equity, using current position values plus cash reserved for
+  pending buys). A buy is rejected or resized with a clear reason such as `max open positions 3/3 (1 held, 2 pending)` or
+  `portfolio invested cap 60%`. Sells and stop exits are never blocked. The daily loss limit and kill switch already use
+  the whole portfolio's equity.
 - Approved buys **reserve cash** until they fill or are cancelled, otherwise two buys approved on one date would both
   spend the same cash.
 - A symbol with **no bar** on a date (holiday, suspension, data gap) is not processed that day: a held position keeps

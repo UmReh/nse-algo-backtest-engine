@@ -47,7 +47,7 @@ def test_existing_position_counts_towards_the_cap():
 
 
 def test_cash_limits_the_order_using_the_price_buffer():
-    risk = RiskManager(max_position_pct=1.0)
+    risk = RiskManager(max_position_pct=1.0, max_total_invested=None)
     assert qty_of(risk.review(buy(5000), 50, pf())) == 1960  # 100,000 // (50 * 1.02)
     # 1,999 shares held: cash left is 50 (can't afford 51), but the position cap still has room for 1
     d = risk.review(buy(1), 50, pf(holding=1999))
@@ -224,7 +224,94 @@ def test_cash_check_uses_cash_not_already_reserved_for_other_pending_buys():
     p.reserve(
         "OTHER", 99_000
     )  # an approved buy in another symbol will take 99,000 at the next open
-    d = RiskManager(max_position_pct=1.0).review(buy(500), 50, p)
+    d = RiskManager(max_position_pct=1.0, max_total_invested=None).review(buy(500), 50, p)
     assert qty_of(d) == 19 and "available cash" in d.reason  # 1,000 // (50 x 1.02)
     p.release("OTHER")
-    assert qty_of(RiskManager(max_position_pct=1.0).review(buy(500), 50, p)) == 500
+    assert (
+        qty_of(RiskManager(max_position_pct=1.0, max_total_invested=None).review(buy(500), 50, p))
+        == 500
+    )
+
+
+# ------------------------------------------------- portfolio-level caps (Chunk 19b)
+def book(*holdings: tuple[str, int, float]) -> Portfolio:
+    """100,000 cash, then buy each (symbol, shares, price) at that price with no costs."""
+    p = Portfolio(100_000)
+    for symbol, qty, price in holdings:
+        p.on_bar(MarketEvent(symbol, D, price, price, price, price, 1))
+        p.on_fill(FillEvent(symbol, D, Side.BUY, qty, price, 0))
+    return p
+
+
+def buy_of(symbol: str, qty: int = 10) -> OrderEvent:
+    return OrderEvent(symbol, D, Side.BUY, qty)
+
+
+def test_defaults_are_three_positions_and_sixty_percent_invested():
+    r = RiskManager()
+    assert (r.max_open_positions, r.max_total_invested) == (3, 0.60)
+
+
+def test_a_new_symbol_is_rejected_when_the_position_cap_is_reached():
+    p = book(("A", 10, 50), ("B", 10, 50), ("C", 10, 50))
+    risk = RiskManager()
+    d = risk.review(buy_of("D"), 50, p)
+    assert d.approved is None and d.reason == "rejected: max open positions 3/3 (3 held, 0 pending)"
+    assert risk.position_cap_blocked == 1
+
+
+def test_pending_buys_count_towards_the_position_cap():
+    p = book(("A", 10, 50))
+    p.reserve("B", 500)
+    p.reserve("C", 500)  # approved at the date's earlier reviews, not filled yet
+    d = RiskManager().review(buy_of("D"), 50, p)
+    assert d.reason == "rejected: max open positions 3/3 (1 held, 2 pending)"
+    p.release("C")  # one slot free again: held 1 + pending 1 = 2 < 3
+    assert qty_of(RiskManager().review(buy_of("D"), 50, p)) == 10
+
+
+def test_position_cap_can_be_turned_off_and_bad_values_are_rejected():
+    p = book(("A", 10, 50), ("B", 10, 50), ("C", 10, 50))
+    assert qty_of(RiskManager(max_open_positions=None).review(buy_of("D"), 50, p)) == 10
+    for bad in (0, -1):
+        with pytest.raises(ValueError):
+            RiskManager(max_open_positions=bad)
+    for bad in (0, 1.5, -0.1):
+        with pytest.raises(ValueError):
+            RiskManager(max_total_invested=bad)
+
+
+def test_sells_are_always_allowed_at_the_position_cap_and_over_the_invested_cap():
+    p = book(("A", 100, 50), ("B", 100, 50), ("C", 100, 50))  # 3/3 positions, 15,000 invested
+    risk = RiskManager(max_total_invested=0.05)  # far below the 15% already invested
+    sell_order = OrderEvent("A", D, Side.SELL, 100)
+    assert qty_of(risk.review(sell_order, 50, p)) == 100
+    assert risk.position_cap_blocked == 0 and risk.invested_cap_limited == 0
+
+
+def test_invested_cap_resizes_and_rejects_by_hand():
+    risk = RiskManager(max_position_pct=1.0, max_open_positions=None, max_total_invested=0.30)
+    p = book(("X", 400, 50))  # 20,000 invested of 100,000 equity
+    d = risk.review(buy_of("Y", 500), 40, p)  # room = 30,000 - 20,000 = 10,000 -> 250 shares at 40
+    assert qty_of(d) == 250 and d.reason == "resized 500 -> 250 (portfolio invested cap 30%)"
+    p.reserve("Z", 4_000)  # a pending buy elsewhere counts as invested: room 6,000 -> 150
+    assert qty_of(risk.review(buy_of("Y", 500), 40, p)) == 150
+    p.reserve("Z", 10_000)  # now 30,000 is committed: no room at all
+    d = risk.review(buy_of("Y", 500), 40, p)
+    assert d.approved is None and d.reason == "rejected: no room (portfolio invested cap 30%)"
+    assert risk.invested_cap_limited == 3
+
+
+def test_invested_cap_sees_current_values_so_a_winner_that_grew_leaves_less_room():
+    risk = RiskManager(max_position_pct=1.0, max_open_positions=None, max_total_invested=0.40)
+    p = book(("X", 400, 50))  # bought at 20% of equity
+    assert qty_of(risk.review(buy_of("Y", 1_000), 100, p)) == 200  # room 40,000 - 20,000 = 20,000
+    p.mark(MarketEvent("X", D, 87.5, 87.5, 87.5, 87.5, 1))  # X now worth 35,000 of 115,000 equity
+    assert qty_of(risk.review(buy_of("Y", 1_000), 100, p)) == 110  # room 46,000 - 35,000 = 11,000
+
+
+def test_when_two_limits_tie_the_per_symbol_limit_is_named_first():
+    risk = RiskManager(max_position_pct=0.30, max_open_positions=None, max_total_invested=0.30)
+    d = risk.review(buy_of("Y", 1_000), 100, book())  # both allow 300 shares
+    assert qty_of(d) == 300 and d.reason == "resized 1000 -> 300 (max position size)"
+    assert risk.invested_cap_limited == 0

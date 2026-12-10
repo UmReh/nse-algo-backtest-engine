@@ -13,6 +13,14 @@ Two different brakes, on purpose:
   action. One bad day is normal noise, so the pause only stops us from chasing the loss.
 Neither trips or clears the other. Sells (and stop exits) are always allowed by both.
 
+Position-level vs portfolio-level limits: `max_position_pct` limits ONE symbol; two more limits look at the
+whole portfolio, so several individually reasonable positions cannot add up to too much risk (concentration):
+- `max_open_positions`: how many different symbols may be held. Buys that are approved but not yet
+  filled count, otherwise several buys approved on one date could all squeeze in.
+- `max_total_invested`: total value of all positions plus cash reserved for pending buys, as a share
+  of equity. It uses CURRENT values, so a winner that has grown leaves less room for new buys, which
+  the per-symbol limit (checked only when buying) cannot see.
+
 Daily bars cannot show a loss "during" the day, and an order decided at a bar's close fills at the
 next open. So the limit is measured at the close (against the previous close's equity) and blocks
 the buys decided on that bar. With intraday data (v3) the same rule would block within the day.
@@ -56,18 +64,28 @@ class RiskManager:
         max_drawdown: float = 0.20,
         price_buffer: float = 0.02,
         daily_loss_limit: float | None = 0.03,
+        max_open_positions: int | None = 3,
+        max_total_invested: float | None = 0.60,
     ) -> None:
-        """`daily_loss_limit` is a fraction of the day's starting equity; None turns it off."""
+        """`daily_loss_limit` is a fraction of the day's starting equity; `max_total_invested` a fraction
+        of equity. For each of the last three, None turns the limit off."""
         if not (0 < max_position_pct <= 1 and 0 < max_drawdown < 1 and price_buffer >= 0):
             raise ValueError("bad risk settings")
         if daily_loss_limit is not None and not 0 < daily_loss_limit < 1:
             raise ValueError("daily_loss_limit must be None or between 0 and 1")
+        if max_open_positions is not None and max_open_positions < 1:
+            raise ValueError("max_open_positions must be None or at least 1")
+        if max_total_invested is not None and not 0 < max_total_invested <= 1:
+            raise ValueError("max_total_invested must be None or in (0, 1]")
         self.max_position_pct, self.max_drawdown, self.price_buffer = (
             max_position_pct,
             max_drawdown,
             price_buffer,
         )
         self.daily_loss_limit = daily_loss_limit
+        self.max_open_positions, self.max_total_invested = max_open_positions, max_total_invested
+        self.position_cap_blocked = 0  # buys rejected because the open-position cap was reached
+        self.invested_cap_limited = 0  # buys resized or rejected because of the total-invested cap
         self.killed = False
         self.kill_reason = ""
         self._peak = 0.0
@@ -127,11 +145,35 @@ class RiskManager:
                 f"limit {self.daily_loss_limit * 100:g}%)",
             )
         else:
+            held_symbols = set(portfolio.positions)
+            open_symbols = held_symbols | portfolio.reserved_symbols  # held + approved-but-unfilled
+            cap = self.max_open_positions
+            if cap is not None and order.symbol not in open_symbols and len(open_symbols) >= cap:
+                self.position_cap_blocked += 1
+                pending = len(open_symbols - held_symbols)
+                return self._log(
+                    order,
+                    None,
+                    f"rejected: max open positions {len(open_symbols)}/{cap} "
+                    f"({len(held_symbols)} held, {pending} pending)",
+                )
             room = self.max_position_pct * portfolio.equity - held * price
-            by_position = int(room // price) if room > 0 else 0
-            by_cash = int(portfolio.available_cash // (price * (1 + self.price_buffer)))
-            allowed = min(order.quantity, by_position, by_cash)
-            limit = "max position size" if by_position <= by_cash else "available cash"
+            limits = {"max position size": int(room // price) if room > 0 else 0}
+            if self.max_total_invested is not None:
+                committed = portfolio.equity - portfolio.available_cash  # positions + reserved cash
+                room_total = self.max_total_invested * portfolio.equity - committed
+                label = f"portfolio invested cap {self.max_total_invested * 100:g}%"
+                limits[label] = int(room_total // price) if room_total > 0 else 0
+            limits["available cash"] = int(
+                portfolio.available_cash // (price * (1 + self.price_buffer))
+            )
+            smallest = min(limits.values())
+            limit = next(
+                name for name, qty in limits.items() if qty == smallest
+            )  # ties: first listed
+            allowed = min(order.quantity, smallest)
+            if allowed < order.quantity and limit.startswith("portfolio invested cap"):
+                self.invested_cap_limited += 1
         if allowed <= 0:
             if order.side is Side.SELL:
                 return self._log(order, None, "rejected: nothing to sell")

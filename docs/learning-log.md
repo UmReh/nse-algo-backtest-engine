@@ -744,3 +744,67 @@ mark, `missing_bar` logged); changing either symbol's future bars changes nothin
 strategy memory (A's signals are the same alone or with B). Unit tests for `mark`/`close_day`, reservations, the risk
 manager using available cash, and the broker's read-only queue. Mutation checks (no reservation, reservations never
 released, unsorted dates, one strategy shared by all symbols) were each caught.
+
+## Chunk 19b — Portfolio-level risk caps and fair allocation (`risk/manager.py`, `ranking.py`, `engine.py`)
+
+**What I built:** Two portfolio-wide limits in the risk manager: `max_open_positions` (default 3; approved but unfilled
+buys count) and `max_total_invested` (default 60% of equity; counts current position values plus cash reserved for
+pending buys). A buy is rejected or resized with reasons such as `rejected: max open positions 3/3 (1 held, 2 pending)`
+and `resized 200 -> 96 (portfolio invested cap 15%)`. A new `ranking.py` ranks a date's buys by `(ATR / close, symbol)`:
+calmest first, alphabetical on ties, unknown ATR last; the engine reviews exits first and then the ranked buys, and logs a
+`buy_ranking` entry. The rule is a single function passed as `buy_priority`.
+
+**Key concepts:** position-level vs portfolio-level risk, concentration risk, capital allocation under constraints,
+deterministic tie-breaking, why the order of a queue decides who gets a scarce resource.
+
+**Position-level vs portfolio-level risk:** the per-symbol cap (20%) says no single stock may be too big. It cannot see
+that five reasonable positions together are 100% of the account, or that they all fall together. Portfolio-level limits
+(number of positions, total invested) bound the sum. The total-invested cap also uses CURRENT values: the per-symbol cap
+is only checked when buying, so a winner that has grown to 35% of equity is invisible to it, but not to the portfolio cap
+(tested: a position bought at 20% that grew to 35% leaves room for 110 shares instead of 200).
+
+**Why ranking rules matter:** when capital, slots or cash are limited, the order in which requests are reviewed IS the
+allocation rule. Alphabetical order silently gives priority to tickers starting with A; the 4-symbol test shows the
+consequence: alphabetical buys A, B, C and shuts out D, the calmest stock (1% daily range) while C (4%) gets in. Ranking by
+volatility is a defensible, explainable choice (the calmer stock gives more shares for the same risk and is less likely to
+hit its stop), but it is only one choice: it is a single swappable function, and a test swaps it.
+
+**Design decision and trade-off:**
+- *Pending buys count towards the position cap and the invested cap.* Otherwise several buys approved on one date could all
+  squeeze in before any of them fills (the same check-then-act problem as the shared cash in 19a). Reserved cash includes
+  the 2% price buffer, so pending buys count slightly more than their plain value.
+- *Exits are reviewed before buys* (they only reduce risk), each group in a deterministic order. Sells and stop exits are
+  never blocked by either cap (tested).
+- *At the defaults the two portfolio caps overlap:* 3 positions x 20% per-symbol cap = 60%. The invested cap earns its keep
+  when positions drift or sizes differ.
+- *Phase 2 is split* into "every strategy proposes an order" and "review in ranked order". For one symbol the log sequence
+  and results are unchanged (RELIANCE still ends at 97,350.46 with a byte-identical trade log).
+- *The library defaults are on* (3 positions, 60%). Three existing tests used a 100% position cap to test CASH limits and
+  now also pass `max_total_invested=None` (the new cap would otherwise bind first); their intent is unchanged.
+- *Ranking uses only information at the signal bar (ATR up to and including it), so there is no look-ahead.* Trade-off: ATR
+  / close is a crude measure; an alternative would rank by signal strength or expected return per unit of risk.
+
+**Likely interview questions:**
+- Why do you need portfolio-level limits when each position is already capped? Per-position limits ignore how positions add
+  up and move together; the portfolio limits bound total exposure and concentration.
+- What is concentration risk? Too much of the portfolio depending on one stock, sector or factor; diversification only helps
+  if the positions are not all the same bet. (Here the 60% cap and the position count limit it; correlation is not modelled.)
+- Why does the order of processing matter with a shared resource? Whoever is served first takes the cash, the slots and the
+  exposure room; an arbitrary order (alphabetical, arrival) creates hidden bias, so make the rule explicit and testable.
+- How do you know the ranking is not look-ahead? It uses the ATR and close at the signal bar only, and the feed never shows
+  a later date.
+- Why count pending orders against the caps? Because they will fill at the next open; counting only filled positions lets
+  approvals made in the same review pass exceed the limits.
+
+**How it is tested:** `tests/test_ranking.py`: volatility is ATR / close; D 1%, B 2%, A 4%, C 4% sorts D, B, A, C with the
+tie broken alphabetically; unknown ATR ranks last; two unknowns fall back to alphabetical; a swapped key works.
+`tests/test_risk_manager.py`: a 4th symbol is rejected at 3/3 with the exact reason; 1 held + 2 pending is rejected and
+1 held + 1 pending is allowed; the caps can be turned off and bad values are rejected; sells are always allowed at the cap
+and over the invested cap; the invested cap resizes by hand (400 held at 50, cap 30% -> 250 shares; with 4,000 reserved ->
+150; with 10,000 reserved -> rejected) and sees grown positions. `tests/test_multi_symbol.py` (end to end): with 4 symbols
+signalling and 3 slots, D, B and A are bought (50, 100, 100 shares) and C is rejected `3/3 (0 held, 3 pending)`, with the
+`buy_ranking` log entry; with A and B held and C and D signalling later, D takes the last slot and C is rejected
+`3/3 (2 held, 1 pending)`; a 15% invested cap resizes B from 200 to 96 shares (room 15,000 - 10,200 = 4,800); unknown ATR for
+everyone falls back to alphabetical; swapping the rule changes who gets slots; a 20% fall in A (equity -4%) blocks B's buy on
+the same date (portfolio-wide daily limit). Mutation checks (pending buys ignored, reserved cash ignored in the invested cap,
+alphabetical instead of ranked, most volatile first, sells blocked by the cap) were each caught.

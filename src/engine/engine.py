@@ -43,6 +43,7 @@ from engine.indicators import ATR
 from engine.logging_setup import log_event
 from engine.metrics import Metrics, compute_metrics
 from engine.portfolio import Portfolio
+from engine.ranking import BuyCandidate, lowest_volatility_first, volatility
 from engine.risk.manager import RiskManager
 from engine.strategy.base import Strategy
 from engine.trade_log import entry_risk_pct
@@ -60,6 +61,10 @@ class BacktestResult:
     daily_limit_days: list[date] = field(default_factory=list)  # days the daily loss limit was hit
     daily_limit_blocked: int = 0  # buy orders rejected because of it
     symbols: list[str] = field(default_factory=list)  # every symbol that was run, sorted
+
+
+def _round(x: float | None) -> float | None:
+    return None if x is None else round(x, 4)
 
 
 def _log_fill(fill: FillEvent, kind: str, **extra: object) -> None:
@@ -110,19 +115,17 @@ def _fill_pending(bar: MarketEvent, portfolio: Portfolio, broker: SimBroker) -> 
     return fills
 
 
-def _decide(
+def _propose(
     bar: MarketEvent,
-    signal_source: Strategy,
+    strategy: Strategy,
     atr_now: float | None,
     portfolio: Portfolio,
-    risk: RiskManager,
-    broker: SimBroker,
     use_stops: bool,
-) -> None:
-    """Phase 2 for one symbol: strategy -> sized order -> risk review -> broker queue."""
-    signal = signal_source.on_bar(bar)
+) -> OrderEvent | None:
+    """Phase 2a for one symbol: the strategy sees its bar and any signal becomes a sized order."""
+    signal = strategy.on_bar(bar)
     if signal is None:
-        return
+        return None
     log_event(log, "signal", date=bar.date, symbol=bar.symbol, kind=signal.signal.value)
     order = portfolio.order_from_signal(signal, atr_now)
     if order is None:
@@ -134,12 +137,19 @@ def _decide(
             atr=None if atr_now is None else round(atr_now, 2),
             reason="nothing to do (flat, already long, too small, or ATR/stop unusable)",
         )
-        return
+        return None
     if not use_stops:
         order = replace(order, stop_price=None)
     stop = None if order.stop_price is None else round(order.stop_price, 2)
     log_event(log, "order", date=bar.date, symbol=bar.symbol, side=order.side.value,
               qty=order.quantity, stop=stop)  # fmt: skip
+    return order
+
+
+def _review_and_queue(
+    order: OrderEvent, bar: MarketEvent, portfolio: Portfolio, risk: RiskManager, broker: SimBroker
+) -> None:
+    """Phase 2b: the risk manager reviews the order; an approved one is queued for the next open."""
     decision = risk.review(order, bar.close, portfolio)
     log_event(log, "risk_decision", date=bar.date, symbol=bar.symbol,
               approved=decision.approved is not None, reason=decision.reason)  # fmt: skip
@@ -159,12 +169,14 @@ def run_portfolio(
     position_fraction: float = 0.10,
     sizing: str = "fixed",
     use_stops: bool = True,
+    buy_priority: Callable[[BuyCandidate], tuple] = lowest_volatility_first,
 ) -> BacktestResult:
     """Replay several symbols on one shared cash balance. Raises on bad data or no bars.
 
     `strategy_factory(symbol)` is called once per symbol, because strategies keep per-symbol memory.
     Stops exist only for risk-sized buys (fixed sizing orders carry none); `use_stops=False`
-    drops the planned stop from every order so the same sizing can be compared without stops."""
+    drops the planned stop from every order so the same sizing can be compared without stops.
+    `buy_priority` is the sort key that ranks a date's buys (see ranking.py)."""
     feed = MultiFeed(bars_by_symbol)  # refuses error-level bad data, naming the symbol
     risk = RiskManager() if risk is None else risk
     broker = SimBroker() if broker is None else broker
@@ -204,13 +216,36 @@ def run_portfolio(
         risk.check_equity(portfolio.equity)
         risk.check_daily_loss(day, portfolio.equity, day_start_equity)  # blocks buys decided today
 
-        # ---- phase 2: what to do about it
+        # ---- phase 2: what to do about it. 2a: every strategy sees its bar and proposes an order.
+        proposals: list[tuple[MarketEvent, OrderEvent, float | None]] = []
         for bar in bars:
             if bar.symbol not in strategies:
                 strategies[bar.symbol] = strategy_factory(bar.symbol)
-            _decide(
-                bar, strategies[bar.symbol], atr_now[bar.symbol], portfolio, risk, broker, use_stops
+            atr = atr_now[bar.symbol]
+            order = _propose(bar, strategies[bar.symbol], atr, portfolio, use_stops)
+            if order is not None:
+                proposals.append((bar, order, atr))
+        # 2b: exits are reviewed first (they only reduce risk), then the buys, best-ranked first,
+        # because shared cash, position slots and the invested cap go to whoever is reviewed first.
+        exits = [p for p in proposals if p[1].side is Side.SELL]
+        buys = sorted(
+            (p for p in proposals if p[1].side is Side.BUY),
+            key=lambda p: buy_priority(BuyCandidate(p[0].symbol, p[0].close, p[2])),
+        )
+        if len(buys) > 1:
+            log_event(
+                log,
+                "buy_ranking",
+                date=day,
+                rule=getattr(buy_priority, "__name__", "custom"),
+                order=[b.symbol for b, _, _ in buys],
+                volatility={
+                    b.symbol: _round(volatility(BuyCandidate(b.symbol, b.close, a)))
+                    for b, _, a in buys
+                },
             )
+        for bar, order, _ in exits + buys:
+            _review_and_queue(order, bar, portfolio, risk, broker)
 
     metrics = compute_metrics(
         portfolio.equity_curve,
