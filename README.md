@@ -72,6 +72,11 @@ cd frontend
 npm install          # first time only
 npm run dev          # builds the CSS once, then starts the panel at http://localhost:5173
 ```
+Charts: for each symbol a candlestick chart with arrows at every trade (green up-arrow = entry, dark down-arrow = the strategy's exit, red
+down-arrow = a stop-loss exit; hover for the exact open, high, low, close and any trade that day), then the equity curve and a drawdown chart
+(how far equity is below its previous peak; hover for the exact percentage). The data comes from the engine (`engine.chart_data`) through the
+`chart` field of `/api/backtest`: the panel only draws it. Candles use `lightweight-charts`, equity and drawdown use Recharts.
+
 Open http://localhost:5173. The dev server forwards `/api` to the backend on port 8000, so there is nothing else to configure.
 Symbols that are already stored appear as chips; "Download data" fetches missing ones (the backtest itself uses stored data unless you
 untick "Use stored data only"). If the API is not running the panel says how to start it.

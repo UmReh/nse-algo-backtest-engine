@@ -957,3 +957,43 @@ idle app. Backend: `risk_per_trade` by hand (2% gives 500 shares cut to 200 by t
 first run of the risk test found a real bug (the single-symbol wrapper did not pass the new parameter on); I fixed it. Smoke test: the real backend and the
 Vite dev server together, the API through the proxy returns 94,701.46 for the four stocks, and a bad request shows the readable 400 message. I could not
 look at the page in a browser (the browser extension was not connected), so the visual styling is unverified.
+
+## Chunk 20 — Chart data from the engine, drawn in the panel (`engine/chart_data.py`, `api`, `frontend`)
+
+**What I built:** `engine.chart_data.build_chart_data(run_output)` returns everything the charts need: the equity curve (one point per date), the
+drawdown series, and per symbol the price bars and the trade markers (date, price, side, quantity, reason = entry / stop / signal). The API returns it
+under `chart`. In the panel each symbol gets a candlestick chart with arrow markers and a hover legend (lightweight-charts), followed by the equity curve and
+a drawdown chart (Recharts). There is no plotting in the engine; the Plotly and HTML export from the old plan is dropped as agreed.
+
+**Key concepts:** separating data from drawing, drawdown as a time series (not just a maximum), trade markers as an audit trail on the price, reconciling a
+series with a headline metric, pure mapper functions for UI code that cannot run without a browser.
+
+**Design decision and trade-off:**
+- *The drawdown series uses the same rule as the metric* (running peak, starting cash as the first peak) and a test proves `max(series) == max_drawdown`, in
+  the engine and again through the API; on the real four stocks both are 6.51%. A second number computed by a second formula would eventually disagree.
+- *Marker price is the actual fill price* (slippage included), and the reason distinguishes a stop-loss exit from the strategy's own exit, so the chart
+  shows why a trade ended, not only that it did.
+- *The API adds a `chart` field and keeps `equity_curve`* so nothing built earlier breaks (a small duplication of the equity points, 133 KB for four
+  symbols and a year).
+- *Mapping code is separate from drawing code:* `lib/chart.ts` turns rows into candles, marker specs and legend text and is fully unit-tested; the
+  component just hands them to the library inside an effect. Trade-off: the canvas drawing itself is not tested (it needs a browser, and the browser
+  extension was not connected), so the visual result is unverified here.
+- *Shared x-axis:* the earlier plan had one figure with a shared axis; with two libraries the charts are separate cards over the same date range, which is
+  simpler but does not sync the crosshair between them.
+- *The missing-bar case:* a symbol with no bar on a date simply has fewer price bars; the portfolio equity still has a point for every date (tested).
+
+**Likely interview questions:**
+- Why is the drawdown a series and not just one number? It shows when and how long the strategy was under water, which a single maximum hides.
+- How do you make sure a chart agrees with the reported statistics? Compute both from the same data with the same rule and test that the series
+  reproduces the metric.
+- Why keep plotting out of the engine? The engine stays testable and headless; any front end (web, notebook, report) can draw the same data.
+- What would you add to the markers? Stop price and planned risk on entries, so the stop level can be drawn as a line.
+
+**How it is tested:** `tests/test_chart_data.py` (11): equity equals the engine's curve (100,000 / 100,300 / 101,184 / 101,176 / 101,368), drawdown by hand (only
+date 4 is below its peak: 8 / 101,184), the largest drawdown equals the metric, a hand-built curve that starts below the starting cash gives 10%
+on the first date (this replaced a test that could not catch the rule: the first date of a real run always equals the starting cash), a real loss
+(99,200 after a stop gives 0.8%), markers per symbol by hand (A buys 100 at 102 and sells at 108, B buys 192 at 53 and sells at 57), a stop exit is
+labelled stop, price bars in order, a missing bar, no trades, determinism. `tests/test_api.py`: the response chart equals the engine function and is
+consistent with the trades, metrics and equity curve. Vitest (43 in total): mappers (candles, arrow position and colour, marker text, same-date lookup) and
+the legend text, plus the new sections in the rendered results. Mutation checks: drawdown ignoring the starting cash, every exit labelled signal, marker
+price changed, buys drawn above the bar, a stop coloured like an exit, the results view without the drawdown chart: each was caught.

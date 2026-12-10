@@ -48,9 +48,20 @@ describe("results view", () => {
   });
 
   it("has every section the panel promises", () => {
-    for (const section of ["Key metrics", "Equity curve", "Per symbol", "Risk events", "Data quality", "Trades"]) {
+    for (const section of ["Key metrics", "Price chart A", "Price chart B", "Equity curve", "Drawdown", "Per symbol", "Risk events", "Data quality", "Trades"]) {
       expect(html).toContain(`aria-label="${section}"`);
     }
+  });
+
+  it("draws one price chart per symbol with its marker count and the hover hint", () => {
+    expect(html).toContain("2 trade marker(s)");
+    expect(html).toContain("1 trade marker(s)");
+    expect(html).toContain("Hover a candle for the exact values");
+    expect(html.indexOf("Price chart A")).toBeLessThan(html.indexOf("Equity curve"));
+  });
+
+  it("explains the drawdown chart in plain words", () => {
+    expect(html).toContain("How far equity is below its previous peak");
   });
 
   it("lists the per-symbol rows and the open position", () => {

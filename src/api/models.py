@@ -143,6 +143,38 @@ class IssueOut(FromEngine):
     message: str
 
 
+class DatedValue(BaseModel):
+    date: date
+    value: float
+
+
+class PriceBarOut(FromEngine):
+    date: date
+    open: float
+    high: float
+    low: float
+    close: float
+
+
+class MarkerOut(FromEngine):
+    date: date
+    price: float
+    side: str  # "BUY" or "SELL"
+    quantity: int
+    reason: str  # "entry", "stop" or "signal"
+
+
+class SymbolChartOut(FromEngine):
+    price: list[PriceBarOut]
+    markers: list[MarkerOut]
+
+
+class ChartOut(BaseModel):
+    equity: list[DatedValue]
+    drawdown: list[DatedValue]  # fractions below the running peak
+    symbols: dict[str, SymbolChartOut]
+
+
 class BacktestResponse(BaseModel):
     config: BacktestRequest
     symbols: list[str]
@@ -154,6 +186,7 @@ class BacktestResponse(BaseModel):
     risk: RiskEventsOut
     trades: list[TradeOut]
     equity_curve: list[EquityPoint]
+    chart: ChartOut
     warnings: dict[str, list[IssueOut]]
     downloaded: dict[str, int]
 

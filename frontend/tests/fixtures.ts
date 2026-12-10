@@ -38,6 +38,33 @@ export const sample: BacktestResponse = {
     { date: "2024-01-03", equity: 101184 }, { date: "2024-01-04", equity: 101176 },
     { date: "2024-01-05", equity: 101368 },
   ],
+  chart: {
+    equity: [
+      { date: "2024-01-01", value: 100000 }, { date: "2024-01-02", value: 100300 },
+      { date: "2024-01-03", value: 101184 }, { date: "2024-01-04", value: 101176 },
+      { date: "2024-01-05", value: 101368 },
+    ],
+    drawdown: [
+      { date: "2024-01-01", value: 0 }, { date: "2024-01-02", value: 0 }, { date: "2024-01-03", value: 0 },
+      { date: "2024-01-04", value: 0.0000791 }, { date: "2024-01-05", value: 0 },
+    ],
+    symbols: {
+      A: {
+        price: [
+          { date: "2024-01-22", open: 100, high: 101, low: 99.5, close: 100 },
+          { date: "2024-01-23", open: 99, high: 100, low: 95, close: 96 },
+        ],
+        markers: [
+          { date: "2024-01-22", price: 100, side: "BUY", quantity: 200, reason: "entry" },
+          { date: "2024-01-23", price: 96, side: "SELL", quantity: 200, reason: "stop" },
+        ],
+      },
+      B: {
+        price: [{ date: "2024-01-22", open: 50, high: 51, low: 49, close: 50 }],
+        markers: [{ date: "2024-01-22", price: 50, side: "BUY", quantity: 10, reason: "entry" }],
+      },
+    },
+  },
   warnings: {
     A: [
       { date: "2024-01-07", kind: "big_move", severity: "warning", message: "close moved more than 20% in one day" },

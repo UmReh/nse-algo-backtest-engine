@@ -1039,3 +1039,35 @@ print(
     "\nRun it in the browser: terminal 1 'python -m uvicorn api.main:app --reload', terminal 2 'cd frontend', 'npm install',"
 )
 print("'npm run dev', then open http://localhost:5173")
+
+title("Chunk 20: chart data from the engine (the panel draws it; nothing is plotted here)")
+from engine.chart_data import build_chart_data
+
+chart_out = (
+    run_config(RunConfig(symbols=tuple(stored), start=start, end=end, db=DB, offline=True))
+    if stored
+    else None
+)
+if chart_out:
+    cd = build_chart_data(chart_out)
+    peak_dd = max(v for _, v in cd.drawdown)
+    print(
+        f"{len(stored)} symbol(s); equity {len(cd.equity)} points, drawdown {len(cd.drawdown)} points; "
+        f"deepest drawdown {peak_dd:.2%} (metric: {chart_out.result.metrics.max_drawdown:.2%})"
+    )
+    worst_day, worst = max(cd.drawdown, key=lambda p: p[1])
+    print(f"deepest point on {worst_day}")
+    for sym, sc in cd.symbols.items():
+        print(
+            f"\n{sym}: {len(sc.price)} price bars, {len(sc.markers)} trade markers (date, side, qty, fill price, reason)"
+        )
+        for m in sc.markers[:4]:
+            print(f"   {m.date}  {m.side:<4} {m.quantity:>3} @ {m.price:>9.2f}  {m.reason}")
+        if len(sc.markers) > 4:
+            print(f"   ... {len(sc.markers) - 4} more")
+    print(
+        "\nThe same data is in the API response under 'chart'; the panel draws the candles and arrows with"
+    )
+    print(
+        "lightweight-charts and the equity and drawdown with Recharts (open http://localhost:5173 after starting both)."
+    )

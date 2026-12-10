@@ -1,7 +1,9 @@
 import type { BacktestResponse } from "../lib/types";
+import { DrawdownChart } from "./DrawdownChart";
 import { EquityChart } from "./EquityChart";
 import { MetricCards } from "./MetricCards";
 import { PerSymbolTable } from "./PerSymbolTable";
+import { PriceChart } from "./PriceChart";
 import { RiskEventsPanel, WarningsPanel } from "./RiskPanels";
 import { TradesTable } from "./TradesTable";
 
@@ -13,7 +15,12 @@ export function Results({ data }: { data: BacktestResponse }) {
         {data.symbols.join(", ")} · {c.start} to {c.end} · MA {c.short}/{c.long} · {c.sizing === "risk" ? `risk ${c.risk_per_trade_pct}%` : "fixed sizing"}
       </p>
       <MetricCards data={data} />
-      <EquityChart points={data.equity_curve} />
+      {data.symbols.map((symbol) => {
+        const sc = data.chart.symbols[symbol];
+        return sc ? <PriceChart key={symbol} symbol={symbol} chart={sc} /> : null;
+      })}
+      <EquityChart points={data.chart.equity} />
+      <DrawdownChart points={data.chart.drawdown} />
       <PerSymbolTable rows={data.per_symbol} />
       <RiskEventsPanel risk={data.risk} />
       <WarningsPanel warnings={data.warnings} downloaded={data.downloaded} />

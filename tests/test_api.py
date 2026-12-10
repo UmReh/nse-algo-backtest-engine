@@ -31,7 +31,7 @@ def test_response_has_everything_the_panel_needs(client):
     assert r.status_code == 200
     body = r.json()
     assert set(body) == {"config", "symbols", "dates", "metrics", "per_symbol", "equal_weight_buy_and_hold",
-                         "stop_exits", "risk", "trades", "equity_curve", "warnings", "downloaded"}  # fmt: skip
+                         "stop_exits", "risk", "trades", "equity_curve", "chart", "warnings", "downloaded"}  # fmt: skip
     assert body["symbols"] == ["X.NS", "Y.NS"] and body["dates"] == len(ZIGZAG)
     assert [r["symbol"] for r in body["per_symbol"]] == ["X.NS", "Y.NS"]
     assert len(body["equity_curve"]) == len(ZIGZAG) and body["downloaded"] == {}
@@ -239,3 +239,43 @@ def test_a_non_default_risk_percent_gives_the_same_trades_in_the_api_and_the_cli
         assert {k: _cell(trade[k]) for k in csv_row} == csv_row
     default = client.post("/api/backtest", json={**body, "risk_per_trade_pct": 2}).json()
     assert api["trades"][0]["quantity"] < default["trades"][0]["quantity"]  # 1% risks less than 2%
+
+
+# ------------------------------------------------------------------ chart data (Chunk 20)
+def test_chart_data_in_the_response_is_exactly_what_the_engine_builds(client, db):
+    from engine.chart_data import build_chart_data
+    from engine.runner import RunConfig, run_config
+
+    chart = client.post("/api/backtest", json=BODY).json()["chart"]
+    out = run_config(RunConfig(symbols=("X.NS", "Y.NS"), end="2024-03-01", short=2, long=3,
+                               sizing="fixed", db=str(db), offline=True))  # fmt: skip
+    expected = build_chart_data(out)
+    assert [(p["date"], p["value"]) for p in chart["equity"]] == [
+        (d.isoformat(), v) for d, v in expected.equity
+    ]
+    assert [(p["date"], p["value"]) for p in chart["drawdown"]] == [
+        (d.isoformat(), v) for d, v in expected.drawdown
+    ]
+    assert set(chart["symbols"]) == {"X.NS", "Y.NS"}
+    for symbol, sc in expected.symbols.items():
+        got = chart["symbols"][symbol]
+        assert [b["close"] for b in got["price"]] == [b.close for b in sc.price]
+        assert [
+            (m["date"], m["side"], m["price"], m["quantity"], m["reason"]) for m in got["markers"]
+        ] == [(m.date.isoformat(), m.side, m.price, m.quantity, m.reason) for m in sc.markers]
+
+
+def test_chart_is_consistent_with_the_rest_of_the_response(client):
+    body = client.post("/api/backtest", json=BODY).json()
+    chart = body["chart"]
+    assert max(p["value"] for p in chart["drawdown"]) == pytest.approx(
+        body["metrics"]["max_drawdown"]
+    )
+    assert [p["value"] for p in chart["equity"]] == [p["equity"] for p in body["equity_curve"]]
+    closed = sum(t["exit_reason"] != "open" for t in body["trades"])
+    markers = sum(len(sc["markers"]) for sc in chart["symbols"].values())
+    assert markers == 2 * closed + (
+        len(body["trades"]) - closed
+    )  # a buy and a sell per closed trade, a buy if open
+    reasons = {m["reason"] for sc in chart["symbols"].values() for m in sc["markers"]}
+    assert reasons <= {"entry", "stop", "signal"} and "entry" in reasons

@@ -1,8 +1,8 @@
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { money, shortDate } from "../lib/format";
-import type { EquityPoint } from "../lib/types";
+import type { DatedValue } from "../lib/types";
 
-export function EquityChart({ points }: { points: EquityPoint[] }) {
+export function EquityChart({ points }: { points: DatedValue[] }) {
   return (
     <section className="card" aria-label="Equity curve">
       <h2 className="mb-3 text-xl">Equity</h2>
@@ -17,7 +17,7 @@ export function EquityChart({ points }: { points: EquityPoint[] }) {
               labelFormatter={(label) => shortDate(String(label))}
               contentStyle={{ borderRadius: 12, borderColor: "#e2d8bf" }}
             />
-            <Line type="monotone" dataKey="equity" stroke="#174631" strokeWidth={2} dot={false} isAnimationActive={false} />
+            <Line type="monotone" dataKey="value" stroke="#174631" strokeWidth={2} dot={false} isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>

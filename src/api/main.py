@@ -18,18 +18,22 @@ from fastapi.responses import JSONResponse
 from api.models import (
     BacktestRequest,
     BacktestResponse,
+    ChartOut,
     DataQualityResponse,
+    DatedValue,
     EquityPoint,
     IngestRequest,
     IngestResponse,
     IssueOut,
     MetricsOut,
     RiskEventsOut,
+    SymbolChartOut,
     SymbolOut,
     SymbolRowOut,
     TradeOut,
     check_symbol,
 )
+from engine.chart_data import build_chart_data
 from engine.data.catalog import list_symbols, load_symbol_bars
 from engine.data.ingest import ingest
 from engine.data.quality import check_bars
@@ -122,6 +126,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
     def backtest(req: BacktestRequest):
         out = run_config(to_config(req, db))  # a RunError becomes a 400 above
         s = summarize(out)
+        chart = build_chart_data(out)
         return BacktestResponse(
             config=req,
             symbols=out.result.symbols,
@@ -143,6 +148,11 @@ def create_app(db_path: str | None = None) -> FastAPI:
             equity_curve=[
                 EquityPoint(date=d, equity=e) for d, e in out.result.portfolio.equity_curve
             ],
+            chart=ChartOut(
+                equity=[DatedValue(date=d, value=v) for d, v in chart.equity],
+                drawdown=[DatedValue(date=d, value=v) for d, v in chart.drawdown],
+                symbols={k: SymbolChartOut.model_validate(v) for k, v in chart.symbols.items()},
+            ),
             warnings={
                 sym: [IssueOut.model_validate(i) for i in iss] for sym, iss in out.warnings.items()
             },

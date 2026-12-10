@@ -80,6 +80,38 @@ export interface EquityPoint {
   equity: number;
 }
 
+export interface DatedValue {
+  date: string;
+  value: number;
+}
+
+export interface PriceBar {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+export interface ChartMarker {
+  date: string;
+  price: number; // the actual fill price
+  side: "BUY" | "SELL";
+  quantity: number;
+  reason: "entry" | "stop" | "signal";
+}
+
+export interface SymbolChart {
+  price: PriceBar[];
+  markers: ChartMarker[];
+}
+
+export interface ChartData {
+  equity: DatedValue[];
+  drawdown: DatedValue[]; // fractions below the running peak: 0.05 = 5%
+  symbols: Record<string, SymbolChart>;
+}
+
 export interface Issue {
   date: string;
   kind: string;
@@ -98,6 +130,7 @@ export interface BacktestResponse {
   risk: RiskEvents;
   trades: Trade[];
   equity_curve: EquityPoint[];
+  chart: ChartData;
   warnings: Record<string, Issue[]>;
   downloaded: Record<string, number>;
 }
