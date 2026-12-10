@@ -127,7 +127,7 @@ do not appear in the file; the report counts them.
 
 ## Live demo
 
-**Live demo: _link goes here after the first deploy_** (a read-only demo: four NSE stocks, 2023-2024, no downloads).
+**Live demo: https://nse-algo-backtest-engine.vercel.app/** (a read-only demo: four NSE stocks, 2023-2024, no downloads).
 
 It is one Vercel project: the React panel as static files and the FastAPI app as a Python function (`api/index.py`). The demo database is **never stored in this repository**. During the Vercel build, `scripts/build_demo_data.py` downloads RELIANCE.NS, TCS.NS, HDFCBANK.NS and INFY.NS for 2023-01-01 to 2025-01-01 with yfinance, checks the download is complete (enough rows, the right dates, no data-quality errors), and writes one read-only SQLite file (about 200 KB) into the function bundle. `*.db` is git-ignored, and the build fails rather than shipping an empty database if Yahoo blocks the build machine. Because the demo downloads fresh data, numbers can differ from the ones above by a few paise (the RELIANCE run shows 97,350.42 instead of 97,350.46).
 
