@@ -14,6 +14,7 @@ from engine.data.ingest import ingest
 from engine.data.quality import check_bars, load_bars
 from engine.events import FillEvent, MarketEvent, OrderEvent, Side
 from engine.execution.sim_broker import SimBroker
+from engine.metrics import compute_metrics
 from engine.portfolio import Portfolio
 from engine.risk.manager import ApprovedOrder, RiskManager
 from engine.strategy.ma_crossover import MACrossover
@@ -236,3 +237,33 @@ try:
     broker.submit(order)
 except TypeError as e:
     print(f"raw OrderEvent straight to the broker -> TypeError: {e}")
+
+title("Chunk 9: metrics on a full preview run (demo-only loop; the real engine is Chunk 11)")
+INITIAL = 100_000
+pf4, risk4, broker4 = Portfolio(INITIAL), RiskManager(), SimBroker()
+strat, feed = MACrossover(10, 30), DataFeed(symbol, df)
+while (b := feed.next_bar()) is not None:
+    for f in broker4.on_bar(b):
+        pf4.on_fill(f)
+    pf4.on_bar(b)
+    risk4.check_equity(pf4.equity)
+    s = strat.on_bar(b)
+    o = pf4.order_from_signal(s) if s is not None else None
+    d = risk4.review(o, b.close, pf4) if o is not None else None
+    if d is not None and d.approved:
+        broker4.submit(d.approved)
+m = compute_metrics(pf4.equity_curve, pf4.closed_trades, INITIAL)
+print(f"{symbol}, MA 10/30, {len(df)} bars, start cash {INITIAL:,}\n")
+print(f"final equity   {m.final_equity:>12,.2f}")
+print(f"total return   {m.total_return:>12.2%}")
+print(f"max drawdown   {m.max_drawdown:>12.2%}   (worst fall from a peak)")
+print(f"sharpe         {m.sharpe:>12.2f}   (annualised, risk-free = 0)")
+print(f"trades         {m.num_trades:>12}   win rate {m.win_rate:.0%}")
+print("closed-trade P&Ls (after all costs):", [round(t, 2) for t in pf4.closed_trades])
+last = df["close"].iloc[-1]
+held = pf4.positions.get(symbol, 0)
+print(
+    f"\nCheck: cash {pf4.cash:,.2f} + {held} shares x {last:.2f} = {pf4.cash + held * last:,.2f}"
+    f"  (equals final equity: {abs(pf4.cash + held * last - m.final_equity) < 0.01})"
+)
+print(f"Context: buy-and-hold over the same bars returned {last / df['close'].iloc[0] - 1:.2%}")

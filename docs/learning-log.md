@@ -235,3 +235,32 @@ swappable for a paper-trading broker later. An order placed on the last bar neve
 open; buy fills at 100.05 with commission 30.005 and sell at 99.95 with 29.995 (worked by hand); a
 round trip at an unchanged price loses exactly 70 through the portfolio; raw `OrderEvent` raises
 `TypeError`; each order fills once; orders for another symbol stay queued; negative costs rejected.
+
+## Chunk 9 — Metrics (`src/engine/metrics.py`)
+
+**What I built:** `compute_metrics(equity_curve, closed_trades, initial_cash)` returns final equity,
+total return, max drawdown, annualised Sharpe, win rate and trade count in a frozen `Metrics`.
+
+**Key concepts:** total return, drawdown (peak-to-trough), Sharpe ratio, win rate vs profit
+factor, annualisation (sqrt(252) for daily data), risk-free rate, undefined-metric edge cases.
+
+**Design decision and trade-off:** Plain standard-library maths so each formula is visible and
+explainable. Sharpe uses sample std (n-1) and risk-free = 0 (a shortcut: Indian rates are ~6-7%,
+so Sharpe is slightly flattered; it is a parameter). Max drawdown counts the starting cash as the
+first peak and uses closing equity only (the intraday worst is missed). Undefined cases (flat or
+near-constant curve, fewer than two returns, no trades) return 0.0 instead of crashing or giving a
+huge number from float noise; an empty curve raises because there is nothing to measure.
+
+**Likely interview questions:**
+- What is the Sharpe ratio and what are its limits? Mean excess return / std of returns, annualised.
+  It treats upside and downside swings alike, assumes roughly normal returns, and is very noisy on
+  one year of data or few trades.
+- Why is max drawdown more intuitive than volatility? It is the worst loss an investor would have
+  lived through, which is what decides whether they would have kept running the strategy.
+- Can a high win rate lose money? Yes: many small wins and a few large losses; look at average win
+  vs average loss (profit factor/expectancy) as well.
+
+**How it is tested:** `tests/test_metrics.py`, all worked by hand: drawdown on [100,120,90,130,117]
+is 25% (not the later 10%); starting cash counts as a peak; 100->121 is +21%; returns +1/-1/+3%
+give Sharpe 0.5*sqrt(252); a risk-free rate lowers Sharpe; win rate 50% on [+50,-20,+10,-5] and 0.0
+with no trades; flat and constant-growth curves give Sharpe 0.0; empty curve raises.
