@@ -21,6 +21,7 @@ from engine.data.quality import check_bars, load_bars
 from engine.engine import run_backtest
 from engine.events import FillEvent, MarketEvent, OrderEvent, Side, SignalEvent, SignalType
 from engine.execution.sim_broker import SimBroker
+from engine.indicators import ATR
 from engine.logging_setup import log_event, setup_logging
 from engine.portfolio import Portfolio
 from engine.risk.manager import ApprovedOrder, RiskManager
@@ -414,3 +415,61 @@ print(
     " (the open position is in equity but not in the trade list or win rate)"
 )
 print(f"exposure: {r.metrics.pct_bars_invested:.0%} of bars invested")
+
+title("Chunk 15: ATR and risk-based position sizing")
+print("A) ATR by hand (period 3). True range = max(H-L, |H-prevClose|, |L-prevClose|)\n")
+hand = [(10, 8, 9), (11, 9, 10), (13, 10, 12), (12, 9, 10), (14, 12, 13), (13, 11, 12)]
+tiny_atr = ATR(period=3)
+print(f"{'bar':<5}{'H':>4}{'L':>4}{'C':>4}   ATR(3)")
+for i, (h, lo, c) in enumerate(hand):
+    v = tiny_atr.update(MarketEvent("X", date(2024, 1, 1 + i), c, h, lo, c, 1))
+    print(f"{i + 1:<5}{h:>4}{lo:>4}{c:>4}   {'undefined' if v is None else f'{v:.4f}'}")
+print(
+    "hand check: bar4 = (2+3+3)/3 = 2.6667; bar5 = (2.6667*2+4)/3 = 3.1111; bar6 = (3.1111*2+2)/3 = 2.7407"
+)
+
+print("\nB) The 2% rule at the real buy signals (each shown as if starting flat with 100,000):")
+print(
+    f"{'date':<12}{'close':>9}{'ATR':>7}{'stop':>9}{'rule qty':>10}{'rule value':>12}{'after 20% cap':>15}{'risk taken':>12}"
+)
+atr_b, pf_b, strat_b, feed_b = (
+    ATR(),
+    Portfolio(100_000, sizing="risk"),
+    MACrossover(10, 30),
+    DataFeed(symbol, df),
+)
+shown = 0
+while (b := feed_b.next_bar()) is not None and shown < 4:
+    pf_b.on_bar(b)
+    a = atr_b.update(b)
+    s = strat_b.on_bar(b)
+    if s is not None and s.signal.value == "LONG":
+        o = pf_b.order_from_signal(s, a)
+        capped = RiskManager().review(o, b.close, pf_b).approved.order.quantity
+        print(
+            f"{b.date!s:<12}{b.close:>9.2f}{a:>7.1f}{o.stop_price:>9.2f}{o.quantity:>10}"
+            f"{o.quantity * b.close:>12,.0f}{capped:>15}{capped * (b.close - o.stop_price) / 1000:>11.2f}%"
+        )
+        shown += 1
+print("The 20% cap cuts every order: the 2% rule alone would put 50-65% of equity in one stock.")
+
+print("\nC) Same strategy, same data, three sizing set-ups (library defaults for everything else):")
+print(
+    f"{'set-up':<28}{'final equity':>14}{'return':>9}{'max DD':>8}{'trades':>8}{'bars invested':>15}{'avg invested':>14}"
+)
+for label, sizing, cap in [
+    ("fixed 10% of equity", "fixed", 0.20),
+    ("risk 2%, cap 20% (default)", "risk", 0.20),
+    ("risk 2%, cap 60%", "risk", 0.60),
+]:
+    res = run_backtest(
+        symbol, df, MACrossover(10, 30), risk=RiskManager(max_position_pct=cap), sizing=sizing
+    )
+    mm = res.metrics
+    print(
+        f"{label:<28}{mm.final_equity:>14,.2f}{mm.total_return:>9.2%}{mm.max_drawdown:>8.2%}{mm.num_trades:>8}"
+        f"{mm.pct_bars_invested:>15.0%}{mm.avg_equity_invested:>14.1%}"
+    )
+print(
+    "Only the cap-60% row lets the 2% rule actually decide the size; with the 20% cap the cap does."
+)

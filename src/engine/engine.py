@@ -15,6 +15,7 @@ import pandas as pd
 from engine.data.feed import DataFeed
 from engine.events import FillEvent
 from engine.execution.sim_broker import SimBroker
+from engine.indicators import ATR
 from engine.logging_setup import log_event
 from engine.metrics import Metrics, compute_metrics
 from engine.portfolio import Portfolio
@@ -39,12 +40,14 @@ def run_backtest(
     risk: RiskManager | None = None,
     broker: SimBroker | None = None,
     position_fraction: float = 0.10,
+    sizing: str = "fixed",
 ) -> BacktestResult:
     """Replay `bars` through the strategy and return metrics. Raises on bad data or no bars."""
     feed = DataFeed(symbol, bars)  # refuses error-level bad data
     risk = RiskManager() if risk is None else risk
     broker = SimBroker() if broker is None else broker
-    portfolio = Portfolio(initial_cash, position_fraction)
+    portfolio = Portfolio(initial_cash, position_fraction, sizing)
+    atr = ATR()
     fills: list[FillEvent] = []
 
     while (bar := feed.next_bar()) is not None:
@@ -57,19 +60,25 @@ def run_backtest(
             log_event(log, "fill", date=fill.date, side=fill.side.value, qty=fill.quantity,
                       price=round(fill.price, 2), commission=round(fill.commission, 2))  # fmt: skip
         portfolio.on_bar(bar)
+        atr_now = atr.update(bar)  # includes this bar only, same information as the strategy
         risk.check_equity(portfolio.equity)
 
         signal = strategy.on_bar(bar)
         if signal is None:
             continue
         log_event(log, "signal", date=bar.date, kind=signal.signal.value)
-        order = portfolio.order_from_signal(signal)
+        order = portfolio.order_from_signal(signal, atr_now)
         if order is None:
             log_event(
-                log, "no_order", date=bar.date, reason="nothing to do (flat/already long/too small)"
+                log,
+                "no_order",
+                date=bar.date,
+                atr=None if atr_now is None else round(atr_now, 2),
+                reason="nothing to do (flat, already long, too small, or ATR/stop unusable)",
             )
             continue
-        log_event(log, "order", date=bar.date, side=order.side.value, qty=order.quantity)
+        stop = None if order.stop_price is None else round(order.stop_price, 2)
+        log_event(log, "order", date=bar.date, side=order.side.value, qty=order.quantity, stop=stop)
         decision = risk.review(order, bar.close, portfolio)
         log_event(log, "risk_decision", date=bar.date, approved=decision.approved is not None,
                   reason=decision.reason)  # fmt: skip

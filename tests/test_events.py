@@ -46,3 +46,10 @@ def test_fill_rejects_bad_price_or_commission():
         FillEvent("X", D, Side.BUY, 1, 0.0, 0.0)
     with pytest.raises(ValueError):
         FillEvent("X", D, Side.BUY, 1, 100.0, -1.0)
+
+
+def test_order_stop_price_is_optional_and_must_be_positive():
+    assert OrderEvent("X", D, Side.BUY, 10).stop_price is None
+    assert OrderEvent("X", D, Side.BUY, 10, 95.5).stop_price == 95.5
+    with pytest.raises(ValueError):
+        OrderEvent("X", D, Side.BUY, 10, 0)

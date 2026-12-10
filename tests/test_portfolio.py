@@ -95,3 +95,45 @@ def test_invested_curve_records_the_share_of_equity_in_positions():
     p.on_fill(fill(Side.BUY, 100, 50))  # cash 95,000
     p.on_bar(bar(60, 1))  # equity 95,000 + 6,000
     assert p.invested_curve[1] == pytest.approx(6_000 / 101_000)
+
+
+def long_signal() -> SignalEvent:
+    return SignalEvent("X", D, SignalType.LONG)
+
+
+def risk_portfolio(price: float = 100) -> Portfolio:
+    p = Portfolio(100_000, sizing="risk")
+    p.on_bar(bar(price))
+    return p
+
+
+def test_risk_sizing_quantity_and_stop_checked_by_hand():
+    # 2% of 100,000 = 2,000 at risk; stop distance = 2 x ATR 10 = 20 -> 100 shares; stop = 100 - 20
+    order = risk_portfolio().order_from_signal(long_signal(), atr=10)
+    assert (order.side, order.quantity, order.stop_price) == (Side.BUY, 100, 80)
+
+
+def test_risk_sizing_rounds_down_to_whole_shares():
+    order = risk_portfolio().order_from_signal(long_signal(), atr=7)  # 2,000 / 14 = 142.857
+    assert (order.quantity, order.stop_price) == (142, 86)
+
+
+def test_fixed_sizing_ignores_atr_and_has_no_stop():
+    p = Portfolio(100_000)  # default is fixed
+    p.on_bar(bar(50))
+    order = p.order_from_signal(long_signal(), atr=3)
+    assert (order.quantity, order.stop_price) == (200, None)
+
+
+@pytest.mark.parametrize("atr", [None, 0, -1, 50, 60])
+def test_risk_sizing_makes_no_order_without_a_usable_atr_or_stop(atr):
+    # None: still warming up; 0: flat prices (division by zero); 50 and 60: stop would be at or below 0
+    assert risk_portfolio().order_from_signal(long_signal(), atr=atr) is None
+
+
+def test_exit_orders_have_no_stop_and_bad_sizing_is_rejected():
+    p = risk_portfolio()
+    p.on_fill(fill(Side.BUY, 10, 100))
+    assert p.order_from_signal(SignalEvent("X", D, SignalType.EXIT), atr=10).stop_price is None
+    with pytest.raises(ValueError):
+        Portfolio(100_000, sizing="weird")

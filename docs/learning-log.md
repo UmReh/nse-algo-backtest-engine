@@ -470,3 +470,51 @@ it. `tests/test_risk_manager.py`: exact "nothing to sell" text; reset allows buy
 instantly re-trip, and still trips on a fresh 20% fall; a manual trip can be reset.
 `tests/test_run_backtest.py`: the report shows exposure with the note, the open position line, or
 "Open position: none".
+
+## Chunk 15 — ATR and risk-based position sizing (`indicators.py`, `portfolio.py`, `engine.py`, CLI)
+
+**What I built:** A streaming ATR(14) indicator; risk-based sizing in the portfolio
+(`quantity = floor(equity x 2% / (2 x ATR))`, planned stop = signal close - 2 x ATR, stored on the
+`OrderEvent` as `stop_price` for the next chunk), still capped by the risk manager; the old 10%-of-equity
+sizing kept as `fixed`; CLI options `--sizing fixed|risk` (default `risk`) and `--max-position`.
+
+**Key concepts:** true range (includes gaps), Wilder smoothing, volatility-based position sizing,
+risk per trade vs position size, stop distance, the interaction between a sizing rule and a hard cap.
+
+**Design decision and trade-off:** ATR is a streaming object fed one bar at a time, so it cannot see the
+future by construction, and it is updated before the strategy so a signal uses the same information the
+strategy has. The first true range needs a previous close, so the first ATR is on bar 15 (14 true ranges
+that all include gap information); signals before that, or with ATR 0 (flat prices) or a stop at or below
+zero, produce no order (logged with the reason) rather than a guessed size. The library defaults to `fixed`
+so existing code and tests are unchanged; the CLI defaults to `risk`. Trade-off found on real data: on
+RELIANCE the 2% rule asks for 38-43 shares (50-65% of equity) and the 20% position cap cuts every order to
+13-15 shares, so the real risk taken is 0.6-0.8%, not 2%. With the default cap, "risk" sizing is really
+"20% of equity" and a fixed-vs-risk comparison mostly measures the cap. `--max-position` exposes the cap so the
+two effects can be separated (demo section C: same 4 trades, but final equity 99,127 / 98,307 / 95,665 for
+fixed, risk with 20% cap, risk with 60% cap: larger positions lose more because this strategy lost money,
+which says nothing about which sizing rule is better).
+
+**Likely interview questions:**
+- Why is risk-based sizing better than a fixed percentage of equity? A fixed 10% in a calm stock and in a wild
+  stock risks very different rupees if the stop is hit. Sizing from the stop distance equalises the loss per
+  trade (about 2% of equity), so no single volatile trade dominates the results and position size shrinks when
+  volatility rises.
+- What is ATR and why Wilder smoothing? Average of the true range, where true range includes the gap from the
+  previous close; Wilder smoothing is an exponential-style average with weight 1/period, which reacts gradually.
+- Why can the stop be 2 x ATR and not a percentage? It adapts to the instrument's actual volatility, so normal
+  noise is less likely to trigger it.
+- How do you avoid look-ahead in an indicator? Compute it incrementally from past and current bars only and test
+  that changing future bars does not change earlier values.
+- What did you find when you tried it? The position cap, not the 2% rule, decided the size on every trade, so I
+  made the cap an option and showed all three set-ups side by side.
+
+**How it is tested:** `tests/test_indicators.py`: a 6-bar example worked by hand (true ranges 2, 3, 3, 4, 2;
+ATR(3) = 8/3, 28/9, 74/27; the first 3 bars undefined), the default period (None for 14 bars, 2.0 on bar 15),
+future bars cannot change earlier values. `tests/test_portfolio.py`: ATR 10 at close 100 gives 100 shares and
+stop 80; ATR 7 gives 142 (rounded down); fixed sizing ignores ATR; no order for ATR None, 0 or a non-positive
+stop. `tests/test_risk_manager.py`: a risk-sized order of 50 at close 1,000 (stop 960) is resized to 20 by the 20%
+cap and keeps its stop. `tests/test_engine.py`: constant range 2 gives ATR exactly 2, so a signal on bar 21
+proposes 500 shares with stop 96, which the cap cuts to 200 and fills next day; a signal on bar 6 trades
+nothing. `tests/test_run_backtest.py`: default sizing is risk, options accepted and shown, bad values rejected.
+(My plan said the stop in the capped example would be 920; the hand-checked test showed it is 960, since the stop
+distance is 2 x ATR 20 = 40.)

@@ -16,6 +16,12 @@ python -m venv .venv            # Python 3.11+ (on Windows: py -3.11 -m venv .ve
 ```
 
 Options: `--short/--long` (MA windows), `--cash`, `--db`, `--log-file`, `--offline` (use stored data only).
+`--sizing fixed|risk` (default `risk`): `fixed` buys 10% of equity per entry; `risk` risks 2% of equity per trade
+with a stop of 2 x ATR(14) below the entry, so every trade risks about the same rupees whatever the stock's
+volatility. `risk` needs 15 bars of history for the ATR; signals before that are skipped.
+`--max-position` (default 0.20): the risk manager's cap on a position's value as a share of equity. With the default
+cap, `risk` sizing is usually cut back by the cap (on RELIANCE the 2% rule asks for 50-65% of equity), so the cap,
+not the 2% rule, decides the size; try `--max-position 0.6` to let the 2% rule govern.
 Step-by-step demo of every module: `.venv/Scripts/python scripts/demo.py`.
 
 ## Risk controls

@@ -40,7 +40,7 @@ def db(tmp_path):
 
 def run(db, tmp_path, *extra, symbol="X.NS"):
     args = [symbol, "--db", str(db), "--offline", "--end", "2024-03-01",
-            "--short", "2", "--long", "3", "--log-file", str(tmp_path / "run.log"), *extra]  # fmt: skip
+            "--short", "2", "--long", "3", "--sizing", "fixed", "--log-file", str(tmp_path / "run.log"), *extra]  # fmt: skip
     return cli.main(args)
 
 
@@ -105,3 +105,33 @@ def test_report_says_so_when_there_is_no_open_position(tmp_path, capsys):
     ingest("X.NS", "2024-01-01", "2024-03-01", path, fetch=lambda *a: df)  # never trades
     assert run(path, tmp_path) == 0
     assert "Open position: none" in capsys.readouterr().out
+
+
+def plain_args(db, tmp_path, *extra):
+    return ["X.NS", "--db", str(db), "--offline", "--end", "2024-03-01", "--short", "2", "--long", "3",
+            "--log-file", str(tmp_path / "run.log"), *extra]  # fmt: skip
+
+
+def test_default_sizing_is_risk_and_shows_in_the_report(db, tmp_path, capsys):
+    assert cli.main(plain_args(db, tmp_path)) == 0  # no --sizing given
+    out = capsys.readouterr().out
+    assert "Sizing: risk (2% of equity at risk per trade, stop = 2 x ATR(14))" in out
+    assert "position cap 20% of equity" in out
+    # ZIGZAG has three buy signals; the first two come before bar 15, when the ATR is not ready, so
+    # they are skipped. Only the last one trades (fixed sizing would have made 5 fills).
+    assert out.count("BUY") == 1 and "SELL" not in out
+
+
+def test_sizing_fixed_and_max_position_are_accepted_and_reported(db, tmp_path, capsys):
+    assert cli.main(plain_args(db, tmp_path, "--sizing", "fixed", "--max-position", "0.6")) == 0
+    out = capsys.readouterr().out
+    assert "Sizing: fixed (10% of equity per entry), position cap 60% of equity" in out
+    assert "BUY" in out
+
+
+def test_bad_sizing_or_max_position_is_rejected(db, tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(plain_args(db, tmp_path, "--sizing", "weird"))
+    assert exc.value.code == 2  # argparse's own usage error
+    assert cli.main(plain_args(db, tmp_path, "--max-position", "1.5")) == 1
+    assert "--max-position" in capsys.readouterr().err

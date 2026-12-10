@@ -58,10 +58,13 @@ class OrderEvent:
     date: date
     side: Side
     quantity: int
+    stop_price: float | None = None  # planned stop-loss for a buy; used from Chunk 16
 
     def __post_init__(self) -> None:
         if self.quantity <= 0:
             raise ValueError("quantity must be positive")
+        if self.stop_price is not None and self.stop_price <= 0:
+            raise ValueError("stop_price must be positive")
 
 
 @dataclass(frozen=True)

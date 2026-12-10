@@ -192,3 +192,55 @@ def test_open_position_at_the_end_is_marked_to_the_last_close_and_in_final_equit
         r.metrics.final_equity == 89_800 + 100 * 120
     )  # 101,800: position counted at the last close
     assert r.portfolio.closed_trades == [] and r.metrics.num_trades == 0  # not a closed trade
+
+
+def order_log(path) -> list[dict]:
+    import json
+
+    entries = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+    return [e for e in entries if e.get("logger") == "engine.engine"]
+
+
+def test_risk_sizing_end_to_end_checked_by_hand(tmp_path):
+    # every bar: open = close = 100, high 101, low 99 -> true range exactly 2, so ATR = 2 once ready
+    setup_logging(tmp_path / "a.log")
+    r = run_backtest(
+        "X",
+        flat([100] * 30),
+        Scripted({20: SignalType.LONG}),
+        broker=SimBroker(0, 0, 0),
+        sizing="risk",
+    )
+    # equity 100,000 x 2% = 2,000 at risk; stop distance 2 x 2 = 4 -> 500 shares; stop 96.
+    # 500 shares = 50% of equity, so the risk manager's 20% cap resizes it to 200.
+    order = next(e for e in order_log(tmp_path / "a.log") if e["event"] == "order")
+    assert (order["data"]["qty"], order["data"]["stop"]) == (500, 96.0)
+    assert [(f.quantity, f.price) for f in r.fills] == [
+        (200, 100)
+    ]  # filled the next day at the open
+    assert r.portfolio.positions == {"X": 200}
+
+
+def test_no_trade_while_the_atr_is_still_warming_up(tmp_path):
+    setup_logging(tmp_path / "a.log")
+    r = run_backtest(
+        "X",
+        flat([100] * 30),
+        Scripted({5: SignalType.LONG}),
+        broker=SimBroker(0, 0, 0),
+        sizing="risk",
+    )
+    assert r.fills == [] and r.portfolio.cash == 100_000
+    skipped = [e for e in order_log(tmp_path / "a.log") if e["event"] == "no_order"]
+    assert skipped and skipped[0]["data"]["atr"] is None  # the log says why: no ATR yet
+
+
+def test_fixed_sizing_is_still_available_and_unchanged():
+    r = run_backtest(
+        "X",
+        flat([100] * 30),
+        Scripted({5: SignalType.LONG}),
+        broker=SimBroker(0, 0, 0),
+        sizing="fixed",
+    )
+    assert [f.quantity for f in r.fills] == [100]  # 10% of 100,000 / 100, whatever the ATR

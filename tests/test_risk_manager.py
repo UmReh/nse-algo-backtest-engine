@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from engine.events import FillEvent, MarketEvent, OrderEvent, Side
+from engine.events import FillEvent, MarketEvent, OrderEvent, Side, SignalEvent, SignalType
 from engine.portfolio import Portfolio
 from engine.risk.manager import ApprovedOrder, RiskManager
 
@@ -122,3 +122,20 @@ def test_manual_trip_can_be_reset():
     risk.trip("manual")
     risk.reset()
     assert qty_of(risk.review(buy(10), 50, pf())) == 10
+
+
+def test_resizing_keeps_the_planned_stop_price():
+    order = OrderEvent("X", D, Side.BUY, 500, stop_price=45.0)
+    d = RiskManager().review(order, 50, pf())  # cap is 400 shares
+    assert qty_of(d) == 400 and d.approved.order.stop_price == 45.0
+
+
+def test_risk_sized_order_is_capped_by_the_position_limit():
+    p = Portfolio(100_000, sizing="risk")
+    p.on_bar(MarketEvent("X", D, 1000, 1000, 1000, 1000, 1))
+    order = p.order_from_signal(SignalEvent("X", D, SignalType.LONG), atr=20)
+    # 2,000 at risk / stop distance 40 = 50 shares; stop = 1,000 - 40; but 50 x 1,000 = 50% of equity
+    assert (order.quantity, order.stop_price) == (50, 960)
+    d = RiskManager().review(order, 1000, p)
+    assert qty_of(d) == 20 and "max position size" in d.reason  # 20% cap = 20,000 / 1,000
+    assert d.approved.order.stop_price == 960

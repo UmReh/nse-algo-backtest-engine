@@ -17,6 +17,7 @@ from engine.data.ingest import ingest
 from engine.data.quality import check_bars, load_bars
 from engine.engine import BacktestResult, run_backtest
 from engine.logging_setup import setup_logging
+from engine.risk.manager import RiskManager
 from engine.strategy.ma_crossover import MACrossover
 
 
@@ -30,6 +31,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--short", type=int, default=10, help="short MA window")
     p.add_argument("--long", type=int, default=30, help="long MA window")
     p.add_argument("--cash", type=float, default=100_000.0)
+    p.add_argument("--sizing", choices=["fixed", "risk"], default="risk",
+                   help="fixed: 10%% of equity per entry; risk: 2%% of equity at risk, stop = 2 x ATR(14)")  # fmt: skip
+    p.add_argument("--max-position", type=float, default=0.20,
+                   help="risk manager cap: max position value as a fraction of equity")  # fmt: skip
     p.add_argument("--db", default="data/market.db")
     p.add_argument("--log-file", default="data/run.log")
     p.add_argument("--offline", action="store_true", help="skip the download; use stored data only")
@@ -46,7 +51,10 @@ def report(args: argparse.Namespace, result: BacktestResult, bars) -> None:
     first, last = bars["close"].iloc[0], bars["close"].iloc[-1]
     print(f"\nBacktest: {args.symbol}  MA {args.short}/{args.long}  {len(bars)} bars "
           f"({bars['date'].iloc[0]:%Y-%m-%d} to {bars['date'].iloc[-1]:%Y-%m-%d})")  # fmt: skip
-    print(f"Start cash {args.cash:,.2f}\n")
+    how = ("2% of equity at risk per trade, stop = 2 x ATR(14)" if args.sizing == "risk"
+           else "10% of equity per entry")  # fmt: skip
+    print(f"Start cash {args.cash:,.2f}")
+    print(f"Sizing: {args.sizing} ({how}), position cap {args.max_position:.0%} of equity\n")
     print(f"Final equity   {m.final_equity:>14,.2f}")
     print(f"Total return   {m.total_return:>14.2%}")
     print(f"Max drawdown   {m.max_drawdown:>14.2%}")
@@ -79,6 +87,10 @@ def main(argv: list[str] | None = None) -> int:
         strategy = MACrossover(args.short, args.long)
     except ValueError:
         return fail("need 0 < --short < --long")
+    try:
+        risk = RiskManager(max_position_pct=args.max_position)
+    except ValueError:
+        return fail("need 0 < --max-position <= 1")
     if not args.offline:
         try:
             added = ingest(args.symbol, args.start, args.end, args.db)
@@ -107,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(h, logging.FileHandler):
             h.setLevel(logging.WARNING)
     try:
-        result = run_backtest(args.symbol, bars, strategy, args.cash)
+        result = run_backtest(args.symbol, bars, strategy, args.cash, risk=risk, sizing=args.sizing)
     except ValueError as e:
         return fail(str(e))  # e.g. "bad data for X: high_below_low on 2024-01-25"
     report(args, result, bars)
