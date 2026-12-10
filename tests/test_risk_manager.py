@@ -217,3 +217,14 @@ def test_kill_switch_reason_comes_first_and_its_reset_leaves_the_day_limit_alone
     risk.reset()  # a person restarts trading, but the bad day is still bad
     assert risk.review(buy_on(0), 50, pf()).reason.startswith("rejected: daily loss limit")
     assert qty_of(risk.review(buy_on(1), 50, pf())) == 10  # and tomorrow is fine
+
+
+def test_cash_check_uses_cash_not_already_reserved_for_other_pending_buys():
+    p = pf()  # 100,000 cash, price 50
+    p.reserve(
+        "OTHER", 99_000
+    )  # an approved buy in another symbol will take 99,000 at the next open
+    d = RiskManager(max_position_pct=1.0).review(buy(500), 50, p)
+    assert qty_of(d) == 19 and "available cash" in d.reason  # 1,000 // (50 x 1.02)
+    p.release("OTHER")
+    assert qty_of(RiskManager(max_position_pct=1.0).review(buy(500), 50, p)) == 500

@@ -18,7 +18,7 @@ sys.path.insert(0, "src")
 from engine.data.feed import DataFeed
 from engine.data.ingest import ingest
 from engine.data.quality import check_bars, load_bars
-from engine.engine import run_backtest
+from engine.engine import run_backtest, run_portfolio
 from engine.events import FillEvent, MarketEvent, OrderEvent, Side, SignalEvent, SignalType
 from engine.execution.sim_broker import SimBroker
 from engine.indicators import ATR
@@ -729,3 +729,126 @@ print(
     f"{sum(real.portfolio.closed_trades):,.2f}"
 )
 print("Every stop exit is a bit worse than -1R: slippage and costs push the loss past the plan.")
+
+title("Chunk 19a: several symbols, one portfolio, one shared cash balance")
+
+
+def ohlc_frame(rows):
+    data = [(date(2024, 1, 1) + timedelta(days=i), *r, 100) for i, r in sorted(rows.items())]
+    out = pd.DataFrame(data, columns=["date", "open", "high", "low", "close", "volume"])
+    return out.assign(date=lambda d: pd.to_datetime(d["date"]))
+
+
+def plans_for(plans):
+    return lambda sym: ScriptedSignals({i: k for i, k in plans.get(sym, {}).items()})
+
+
+L, X = SignalType.LONG, SignalType.EXIT
+A19 = {
+    0: (100, 101, 99, 100),
+    1: (102, 106, 101, 105),
+    2: (105, 111, 104, 110),
+    3: (108, 109, 107, 108),
+    4: (108, 109, 107, 108),
+}
+B19 = {
+    0: (50, 51, 49, 50),
+    1: (50, 53, 49, 52),
+    2: (53, 56, 52, 55),
+    3: (55, 57, 54, 56),
+    4: (57, 58, 56, 57),
+}
+setup_logging(level=logging.WARNING)
+
+print("A) Two symbols, hand-checkable (zero costs, 10% of equity per entry, 100,000 start)")
+print("   A: buy signal day 0, exit signal day 2.   B: buy signal day 1, exit signal day 3.\n")
+r = run_portfolio(
+    {"A": ohlc_frame(A19), "B": ohlc_frame(B19)},
+    plans_for({"A": {0: L, 2: X}, "B": {1: L, 3: X}}),
+    broker=SimBroker(0, 0, 0),
+)
+for f in r.fills:
+    print(f"  {f.date}  {f.symbol}  {f.side.value:<4} {f.quantity:>3} @ {f.price:.0f}")
+print("  equity per DATE (one point per date, not per bar):")
+print("   ", [f"{d:%d}: {e:,.0f}" for d, e in r.portfolio.equity_curve])
+print(
+    f"  closed-trade P&L {r.portfolio.closed_trades}   hand check: A (108-102) x 100 = 600, B (57-53) x 192 = 768"
+)
+print(f"  final cash {r.portfolio.cash:,.0f}  (100,000 + 600 + 768 = 101,368)")
+
+print(
+    "\nB) Shared cash: both buy on the same date but cash covers only one (all-in sizing, 10,000 start)"
+)
+flat_a = {i: (100, 101, 99, 100) for i in range(4)}
+flat_b = {i: (50, 51, 49, 50) for i in range(4)}
+log_path = "data/story19.log"
+setup_logging(log_path)
+for h in logging.getLogger("engine").handlers:
+    if not isinstance(h, logging.FileHandler):
+        h.setLevel(logging.WARNING)
+r = run_portfolio({"A": ohlc_frame(flat_a), "B": ohlc_frame(flat_b)}, plans_for({"A": {0: L}, "B": {0: L}}),
+                  initial_cash=10_000, broker=SimBroker(0, 0, 0), position_fraction=1.0,
+                  risk=RiskManager(max_position_pct=1.0))  # fmt: skip
+for ln in Path(log_path).read_text(encoding="utf-8").splitlines():
+    if '"risk_decision"' in ln:
+        d = __import__("json").loads(ln)["data"]
+        print(f"  {d['symbol']}: approved={d['approved']}  {d['reason']}")
+print(
+    f"  fills: {[(f.symbol, f.quantity) for f in r.fills]}   (without the reservation, B's buy was approved too"
+)
+print("  and the run crashed with: ValueError: buy costs 9800.00 but cash is 200.00)")
+
+print("\nC) A symbol with no bar on a date (A is missing day 2) while we hold it")
+a_missing = {i: row for i, row in A19.items() if i != 2}
+setup_logging(log_path)
+for h in logging.getLogger("engine").handlers:
+    if not isinstance(h, logging.FileHandler):
+        h.setLevel(logging.WARNING)
+r = run_portfolio(
+    {"A": ohlc_frame(a_missing), "B": ohlc_frame(B19)},
+    plans_for({"A": {0: L, 1: X}}),
+    broker=SimBroker(0, 0, 0),
+)
+print(
+    "  fills:",
+    [(f.side.value, f.price, str(f.date)[5:]) for f in r.fills],
+    " <- the sell waited for A's next bar (day 3)",
+)
+eq = dict(r.portfolio.equity_curve)
+print(
+    f"  equity day 1 = {eq[date(2024, 1, 2)]:,.0f}, day 2 = {eq[date(2024, 1, 3)]:,.0f}: A is valued at its last close (stale)"
+)
+print(
+    "  log:",
+    next(
+        ln for ln in Path(log_path).read_text(encoding="utf-8").splitlines() if "missing_bar" in ln
+    )[:140],
+)
+
+print("\nD) No look-ahead across symbols: scramble B's bars from day 3, compare with the original")
+wild = {**B19, 3: (900, 950, 100, 500), 4: (900, 950, 100, 500)}
+setup_logging(level=logging.WARNING)
+r1 = run_portfolio(
+    {"A": ohlc_frame(A19), "B": ohlc_frame(B19)},
+    plans_for({"A": {0: L, 2: X}, "B": {1: L, 3: X}}),
+    broker=SimBroker(0, 0, 0),
+)
+r2 = run_portfolio(
+    {"A": ohlc_frame(A19), "B": ohlc_frame(wild)},
+    plans_for({"A": {0: L, 2: X}, "B": {1: L, 3: X}}),
+    broker=SimBroker(0, 0, 0),
+)
+print(
+    f"  equity before day 3 identical: {r1.portfolio.equity_curve[:3] == r2.portfolio.equity_curve[:3]}; "
+    f"after: {[round(e) for _, e in r1.portfolio.equity_curve[3:]]} vs {[round(e) for _, e in r2.portfolio.equity_curve[3:]]}"
+)
+
+print(
+    "\nE) Regression check: the single-symbol run still goes through the new loop and gives the old answer"
+)
+setup_logging(level=logging.WARNING)
+old = run_backtest(symbol, df, MACrossover(10, 30), sizing="risk")
+print(
+    f"  {symbol} risk sizing: final equity {old.metrics.final_equity:,.2f} (Chunk 18: 97,350.46), "
+    f"{old.metrics.num_trades} trades, {len(old.stop_fills)} stop exits"
+)

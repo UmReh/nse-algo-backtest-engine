@@ -694,3 +694,53 @@ is one open row per open position. Unmatched or partial fills raise. File format
 file name with symbol and dates, `--trade-log` override, row count in the report, and safe names for symbols like ^NSEI.
 Mutation checks (ignoring the exit commission, holding days off by one, labelling every exit "signal", a wrong R
 denominator) were each caught.
+
+## Chunk 19a — Multi-symbol engine core (`data/multi_feed.py`, `engine.py`, `portfolio.py`)
+
+**What I built:** `MultiFeed` merges several symbols' bars by date. `run_portfolio` runs them on one shared cash
+balance with a two-phase loop per date; `run_backtest` is now a thin single-symbol wrapper over it. The portfolio can
+now mark several symbols and record ONE equity point per date (`mark` + `close_day`), and reserve cash for approved
+buys that have not filled (`reserve`, `release`, `available_cash`). The risk manager's cash check uses available cash.
+
+**Key concepts:** event ordering across instruments, look-ahead across symbols, shared-resource contention (double
+spending cash), stale prices and missing data, per-instrument state vs portfolio state, deterministic ordering.
+
+**Design decision and trade-off:**
+- *Two phases per date.* Phase 1 processes what happened (fills, stops) in every symbol, then marks all prices, records
+  one equity point and checks the portfolio-wide limits; phase 2 lets each strategy act. Reason: a loss in one symbol
+  must be able to block a buy in another on the same date, and the equity point has to include every symbol. The
+  alternative (finish one symbol's whole bar before the next) would measure the daily loss and equity half-way through
+  a date.
+- *No look-ahead across symbols by construction:* the feed releases a date only when asked and nothing from a later date
+  exists in any public attribute (surface locked by a test). A spy test shows strategies see (date, symbol) in sorted order.
+- *Shared cash needs reservations.* An order approved on date d fills at d+1's open, so two approvals on one date both saw
+  the full balance. I predicted this would crash the run and then proved it: with the reservation removed the test fails
+  with `ValueError: buy costs 9800.00 but cash is 200.00`. Approved buys now reserve `qty x close x (1 + buffer)` and
+  release it when they fill or are cancelled (a cancelled entry is tested to release it).
+- *Priority is alphabetical* when several symbols want the same cash on one date: deterministic but arbitrary (ranking by
+  signal strength would be the upgrade).
+- *Missing bar:* the symbol is simply absent that date. A held position keeps its last close as its mark (stale, logged
+  as `missing_bar`), its stop cannot be checked, and its queued orders wait for its next bar.
+- *Strategies and ATRs are per symbol* (a factory called once per symbol), because they keep memory.
+- *Backward compatibility is the safety net:* all 198 earlier tests passed untouched, the real RELIANCE run still gives
+  97,350.46 with 4 trades and 3 stop exits, and its trade-log CSV is byte-identical to the one written before the rewrite.
+
+**Likely interview questions:**
+- How do you merge several instruments' data without look-ahead? Process by timestamp: release all of date d's bars, act on
+  them, then move on; never expose a later date to any symbol's strategy.
+- What goes wrong when several orders share one cash balance? Check-then-act: approvals made before any fill each see the
+  full balance, so later fills overspend. Fix by reserving cash at approval time and releasing it on fill or cancel.
+- What do you do when a symbol has no bar on a date? Do not invent one: skip the symbol, keep its last mark and flag it as
+  stale, do not evaluate its stop, let its orders wait. Inventing prices would hide a data problem.
+- Why record equity once per date? Equity is a portfolio property at a point in time; one point per bar would mix prices
+  from different symbols at different stages of the date and break returns, drawdown and the daily limit.
+
+**How it is tested:** `tests/test_multi_feed.py`: merged order, absent symbol, no bar from a later date earlier, empty input,
+bad symbol named, public surface locked. `tests/test_multi_symbol.py`: a two-symbol story worked by hand (A buys 100 at 102,
+B buys 192 at 53, A sells at 108, B at 57; P&L 600 and 768; final cash 101,368; equity 100,000 / 100,300 / 101,184 /
+101,176 / 101,368); one equity point per date; the single-symbol wrapper equals the portfolio loop; the shared-cash case
+(A takes 98 shares, B is refused); a cancelled entry releases its reservation; a missing bar (sell waits for the next bar, stale
+mark, `missing_bar` logged); changing either symbol's future bars changes nothing earlier in either symbol; per-symbol
+strategy memory (A's signals are the same alone or with B). Unit tests for `mark`/`close_day`, reservations, the risk
+manager using available cash, and the broker's read-only queue. Mutation checks (no reservation, reservations never
+released, unsorted dates, one strategy shared by all symbols) were each caught.

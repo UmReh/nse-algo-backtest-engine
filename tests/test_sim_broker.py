@@ -125,3 +125,12 @@ def test_execute_stop_refuses_raw_orders_and_buys():
         SimBroker().execute_stop(OrderEvent("X", D1, Side.SELL, 10), bar(D1, 100), 96.0)
     with pytest.raises(ValueError):
         SimBroker().execute_stop(approved_with_stop(None, Side.BUY), bar(D1, 100), 96.0)
+
+
+def test_pending_orders_is_a_read_only_view_of_the_queue():
+    b = SimBroker()
+    b.submit(approved(Side.BUY, 10))
+    queue = b.pending_orders
+    assert [o.quantity for o in queue] == [10] and isinstance(queue, tuple)
+    b.on_bar(bar(D2, 100))  # the order fills, so the queue empties
+    assert b.pending_orders == () and len(queue) == 1  # the earlier snapshot did not change

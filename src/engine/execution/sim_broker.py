@@ -35,6 +35,11 @@ class SimBroker:
             OrderEvent
         ] = []  # entries cancelled because the bar opened at/below the stop
 
+    @property
+    def pending_orders(self) -> tuple[OrderEvent, ...]:
+        """Orders queued for a later bar (read-only copy)."""
+        return tuple(self._pending)
+
     def submit(self, approved: ApprovedOrder) -> None:
         """Queue an order for the next bar. Raw OrderEvents are refused."""
         if not isinstance(approved, ApprovedOrder):

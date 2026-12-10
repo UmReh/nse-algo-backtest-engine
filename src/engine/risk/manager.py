@@ -129,7 +129,7 @@ class RiskManager:
         else:
             room = self.max_position_pct * portfolio.equity - held * price
             by_position = int(room // price) if room > 0 else 0
-            by_cash = int(portfolio.cash // (price * (1 + self.price_buffer)))
+            by_cash = int(portfolio.available_cash // (price * (1 + self.price_buffer)))
             allowed = min(order.quantity, by_position, by_cash)
             limit = "max position size" if by_position <= by_cash else "available cash"
         if allowed <= 0:

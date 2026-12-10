@@ -160,3 +160,33 @@ def test_a_buy_without_a_stop_leaves_no_stop():
     p = Portfolio(100_000)
     p.on_fill(fill(Side.BUY, 10, 50))
     assert p.stop_price("X") is None
+
+
+def test_marking_several_symbols_then_closing_the_day_gives_one_equity_point():
+    p = Portfolio(100_000)
+    p.on_fill(FillEvent("A", D, Side.BUY, 100, 50, 0))  # 95,000 cash
+    p.on_fill(FillEvent("B", D, Side.BUY, 10, 100, 0))  # 94,000 cash
+    p.mark(MarketEvent("A", D, 60, 60, 60, 60, 1))
+    p.mark(MarketEvent("B", D, 90, 90, 90, 90, 1))
+    assert p.equity_curve == []  # marking alone records nothing
+    p.close_day(D)
+    assert p.equity_curve == [(D, 94_000 + 100 * 60 + 10 * 90)]  # one point for the date
+    assert p.invested_curve == [pytest.approx((6_000 + 900) / 100_900)]
+
+
+def test_last_price_is_none_until_a_symbol_has_been_marked():
+    p = Portfolio(1_000)
+    assert p.last_price("X") is None
+    p.on_bar(bar(50))
+    assert p.last_price("X") == 50
+
+
+def test_reserved_cash_is_not_available_until_released():
+    p = Portfolio(10_000)
+    p.reserve("A", 6_000)
+    assert p.cash == 10_000 and p.available_cash == 4_000 and p.reserved_symbols == {"A"}
+    p.reserve("B", 3_000)
+    assert p.available_cash == 1_000
+    p.release("A")
+    p.release("A")  # releasing twice is harmless
+    assert p.available_cash == 7_000 and p.reserved_symbols == {"B"}

@@ -35,11 +35,36 @@ class Portfolio:
         self._avg_cost: dict[str, float] = {}  # per share, commission included
         self._stops: dict[str, float] = {}  # planned stop-loss of each open position
         self._last_price: dict[str, float] = {}
+        self._reserved: dict[
+            str, float
+        ] = {}  # cash set aside for approved buys that have not filled yet
 
     @property
     def equity(self) -> float:
         """Cash plus positions valued at the latest known prices."""
         return self.cash + sum(q * self._last_price[s] for s, q in self.positions.items())
+
+    @property
+    def available_cash(self) -> float:
+        """Cash not already promised to approved buys that fill at the next open. With several
+        symbols two buys can be approved on the same date; both would see the full cash balance,
+        so approved buys reserve cash until they fill or are cancelled."""
+        return self.cash - sum(self._reserved.values())
+
+    @property
+    def reserved_symbols(self) -> set[str]:
+        return set(self._reserved)
+
+    def reserve(self, symbol: str, amount: float) -> None:
+        """Set cash aside for a pending buy. At most one pending buy exists per symbol."""
+        self._reserved[symbol] = amount
+
+    def release(self, symbol: str) -> None:
+        self._reserved.pop(symbol, None)
+
+    def last_price(self, symbol: str) -> float | None:
+        """Latest known close of a symbol (stale if it had no bar recently); None if never seen."""
+        return self._last_price.get(symbol)
 
     def avg_cost(self, symbol: str) -> float | None:
         """Average entry price per share including the buy commission; None when flat."""
@@ -49,11 +74,20 @@ class Portfolio:
         """Planned stop-loss of the open position; None when flat or opened without a stop."""
         return self._stops.get(symbol)
 
-    def on_bar(self, bar: MarketEvent) -> None:
-        """Mark to market at the bar's close and record one equity-curve point."""
+    def mark(self, bar: MarketEvent) -> None:
+        """Value this symbol at the bar's close. With several symbols, mark every bar of the date
+        first, then call `close_day` once."""
         self._last_price[bar.symbol] = bar.close
-        self.equity_curve.append((bar.date, self.equity))
+
+    def close_day(self, day: date) -> None:
+        """Record ONE equity-curve point for the date, after all its bars have been marked."""
+        self.equity_curve.append((day, self.equity))
         self.invested_curve.append((self.equity - self.cash) / self.equity)
+
+    def on_bar(self, bar: MarketEvent) -> None:
+        """Single-symbol shortcut: mark the bar and close its day."""
+        self.mark(bar)
+        self.close_day(bar.date)
 
     def order_from_signal(self, signal: SignalEvent, atr: float | None = None) -> OrderEvent | None:
         """Size an order, or None if there is nothing to do (the risk manager still reviews it).

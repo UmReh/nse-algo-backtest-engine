@@ -32,6 +32,22 @@ cap, `risk` sizing is usually cut back by the cap (on RELIANCE the 2% rule asks 
 not the 2% rule, decides the size; try `--max-position 0.6` to let the 2% rule govern.
 Step-by-step demo of every module: `.venv/Scripts/python scripts/demo.py`.
 
+## Multiple symbols (engine ready; command line comes next)
+
+`engine.engine.run_portfolio({symbol: bars, ...}, strategy_factory)` runs several stocks on one shared cash balance.
+The loop goes one **date** at a time: first everything that happened that date in every symbol (fills at the open,
+stop checks), then all prices are marked, ONE equity point is recorded, and the kill switch and daily loss limit look
+at the whole portfolio; only then does each symbol's strategy see its bar and place orders. Rules worth knowing:
+- Symbols are handled in alphabetical order within a date, so on a date when several want cash the earlier symbol gets
+  first call (deterministic, but arbitrary).
+- Approved buys **reserve cash** until they fill or are cancelled, otherwise two buys approved on one date would both
+  spend the same cash.
+- A symbol with **no bar** on a date (holiday, suspension, data gap) is not processed that day: a held position keeps
+  its last close as its value (stale, logged as `missing_bar`), its stop cannot be checked, and its queued orders wait
+  for its next bar.
+- Bad data in any symbol stops the run and names the symbol. The single-symbol `run_backtest` is a thin wrapper over
+  this loop and gives identical results.
+
 ## Trade log (CSV column guide)
 
 Every run writes one row per trade to `data/trades_<SYMBOL>_<start>_<end>.csv` (so runs do not overwrite each
