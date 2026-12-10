@@ -1116,3 +1116,25 @@ flat, a select left disabled: all caught.
 - What is Sharpe, in one line? Return per unit of day-to-day volatility, annualised.
 
 **How it is tested:** Vitest renders the components to HTML and checks the grid classes, six cards with no seventh, the four tooltips with text from one glossary, Reset zoom, no-wrap table cells, and a source scan that fails on any monospace font. The Python suite and the RELIANCE regression (97,350.46) are unchanged.
+
+## Case study: 3–4 Jun 2024 election spike
+
+**What I found:** the equity chart of the RELIANCE 2024 risk-sizing run shows a one-day spike. I checked whether it was a chart artefact or an accounting bug. It is real.
+
+| Date | Cash | Shares | Position value | Reserved cash | Equity | RELIANCE close |
+|---|---|---|---|---|---|---|
+| 31 May | 80,693.65 | 13 | 18,595.20 | 0 | 99,288.85 | 1,430.40 |
+| **3 Jun** | 80,693.65 | 13 | **19,634.16** | 0 | **100,327.81** | **1,510.32** |
+| 4 Jun | 98,917.31 | 0 | 0 | 0 | 98,917.31 | 1,397.28 |
+
+**Why it happened:** the run held 13 shares bought on 29 May. On 3 Jun, the exit-poll rally day, the stock closed up 5.6%, which adds 13 x 79.92 = 1,038.96 of equity. On 4 Jun, election-result day, it crashed (low 1,359.30, close 1,397.28) and the stop-loss sold the position. After that equity is flat, so one rally day plus one crash day shows as a spike on a long flat line. The "1.01L" on the y-axis was only a tick label; the true peak is 1,00,327.81.
+
+**Why the stop filled at the stop, not at a gap:** the 4 Jun open (1,498.05) was above the stop (1,405.47), so there was no gap through it. The price fell during the day and the low (1,359.30) went below the stop, so the stop order triggered intraday and filled at the stop price minus slippage: 1,404.76. A gap fill (at the open, when the open is already past the stop) only applies when the bar opens beyond the stop.
+
+**How I verified:** I rebuilt cash, shares and equity for every bar independently from the fills and the closing prices, without using the portfolio's own equity. The rebuilt curve matched the engine's equity curve with a maximum difference of 0.0, and no cash was left reserved at the end. No engine change, and the regression stays at 97,350.46.
+
+**Likely interview questions:**
+- Your equity curve has a spike. Bug or real? How did you check? I printed cash, position value, reserved cash and equity for that bar and its neighbours, matched the jump to a real price move (a 5.6% rally day that reversed the next day), then rebuilt equity from the fills and closes with separate code and compared it to the engine's curve for every bar: maximum difference 0.0. A bug would show as a mismatch; a real move reconciles to the penny.
+- How did your stop-loss behave on the election-result crash? The open was above the stop, so there was no gap; the low went through the stop, so the stop triggered during the day and filled at the stop price less slippage. I do not assume I could sell at the low or the close. If the bar had opened below the stop, the fill would be at the open, which is worse, and the engine handles that case separately.
+
+**How it is tested:** this was an investigation, not new code; the existing tests for stop fills and gap handling already cover the two cases, and the independent rebuild above is the check.
