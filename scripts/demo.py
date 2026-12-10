@@ -4,9 +4,12 @@ Usage: .venv/Scripts/python scripts/demo.py [SYMBOL] [START] [END]
 Run it twice to watch ingestion stay idempotent (second run adds 0 rows).
 """
 
+import hashlib
+import logging
 import sqlite3
 import sys
 from datetime import date
+from pathlib import Path
 
 sys.path.insert(0, "src")
 from engine.data.feed import DataFeed
@@ -14,6 +17,7 @@ from engine.data.ingest import ingest
 from engine.data.quality import check_bars, load_bars
 from engine.events import FillEvent, MarketEvent, OrderEvent, Side
 from engine.execution.sim_broker import SimBroker
+from engine.logging_setup import log_event, setup_logging
 from engine.metrics import compute_metrics
 from engine.portfolio import Portfolio
 from engine.risk.manager import ApprovedOrder, RiskManager
@@ -23,6 +27,7 @@ symbol, start, end = (
     sys.argv[1:] + ["RELIANCE.NS", "2024-01-01", "2025-01-01"][len(sys.argv) - 1 :]
 )[:3]
 DB = "data/market.db"
+setup_logging(level=logging.WARNING)  # warnings only; Chunk 10 turns on the full log
 
 
 def title(text: str) -> None:
@@ -267,3 +272,28 @@ print(
     f"  (equals final equity: {abs(pf4.cash + held * last - m.final_equity) < 0.01})"
 )
 print(f"Context: buy-and-hold over the same bars returned {last / df['close'].iloc[0] - 1:.2%}")
+
+title("Chunk 10: structured logging (JSON lines + readable console)")
+
+
+def logged_run(path: str) -> None:
+    setup_logging(path)
+    log = logging.getLogger("engine.demo")
+    port, rk = account(), RiskManager()
+    for qty in (100, 500):
+        rk.review(OrderEvent("X", d0, Side.BUY, qty), 50, port)
+    log_event(log, "fill", date=d0, symbol="X", side="BUY", quantity=100, price=50.025)
+    rk.check_equity(100)
+    rk.check_equity(79)
+    rk.review(OrderEvent("X", d0, Side.BUY, 10), 50, port)
+
+
+print("Console view while the run happens:\n")
+logged_run("data/demo_run1.log")
+print("\nThe same events as written to data/demo_run1.log (one JSON object per line):\n")
+print(Path("data/demo_run1.log").read_text(encoding="utf-8"))
+logged_run("data/demo_run2.log")
+h1, h2 = (
+    hashlib.sha256(Path(f"data/demo_run{i}.log").read_bytes()).hexdigest()[:16] for i in (1, 2)
+)
+print(f"\nRun it a second time: checksum run1={h1}  run2={h2}  identical: {h1 == h2}")

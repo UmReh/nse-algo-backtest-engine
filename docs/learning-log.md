@@ -264,3 +264,33 @@ huge number from float noise; an empty curve raises because there is nothing to 
 is 25% (not the later 10%); starting cash counts as a peak; 100->121 is +21%; returns +1/-1/+3%
 give Sharpe 0.5*sqrt(252); a risk-free rate lowers Sharpe; win rate 50% on [+50,-20,+10,-5] and 0.0
 with no trades; flat and constant-growth curves give Sharpe 0.0; empty curve raises.
+
+## Chunk 10 — Structured logging (`src/engine/logging_setup.py`)
+
+**What I built:** `setup_logging()` attaches a readable console handler (stdout) and an optional
+JSON-lines file handler to the `engine` logger; `log_event(logger, name, **fields)` writes a named
+event with structured fields. Messages already logged by other modules (the risk manager) flow
+through the same handlers.
+
+**Key concepts:** structured logging, audit trail, JSON Lines, determinism of outputs, logger
+hierarchy (configuring "engine" only, not the whole program), idempotent setup.
+
+**Design decision and trade-off:** No wall-clock timestamps in v0: entries carry the bar date, so
+the same data and parameters give a byte-identical log file (testable, easy to diff two runs). The
+cost is that the log does not say when the run happened; real timestamps belong in v3 (live).
+JSON lines are readable with grep or pandas and sorted keys keep the layout stable. Calling setup
+twice replaces handlers rather than duplicating lines. Shortcut: one file, no rotation. Existing
+modules were not changed: the engine will log each risk Decision with its reason.
+
+**Likely interview questions:**
+- Why structured (JSON) logs instead of free text? Machines can filter and aggregate them (find every
+  rejected order, every fill on a date); free text needs fragile parsing.
+- Why log decisions and reasons, not just trades? To answer "why did the system do that?" after the
+  fact: audit trail for risk and debugging.
+- Why avoid wall-clock time in backtest logs? It makes runs non-reproducible; the simulated date is
+  what matters, and identical inputs should give identical outputs.
+
+**How it is tested:** `tests/test_logging_setup.py`: `log_event` writes one valid JSON line with the
+expected fields and ISO dates; risk-manager messages are captured with the right logger name; calling
+setup twice does not duplicate lines; two identical runs give byte-identical files; the log level is
+respected; a missing folder is created and the console line is readable.
