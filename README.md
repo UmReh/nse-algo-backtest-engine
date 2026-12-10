@@ -63,21 +63,23 @@ On RELIANCE it "beat" buy-and-hold only because the stock fell; across four stoc
 
 ## How to run
 
-Python 3.11+ and a recent Node (developed on Node 24). Commands are for Git Bash / macOS / Linux; on Windows replace `.venv/bin/python` with `.venv/Scripts/python`.
+Python 3.11+ and a recent Node (developed on Node 24). The commands below are for **Windows (Git Bash)**, where the virtual environment's Python is `.venv/Scripts/python`; on macOS or Linux use `python3.11 -m venv .venv` and `.venv/bin/python`.
+
+> Windows note: plain `python` may be an older install (here it was 3.8). Create the environment with the `py` launcher, `py -3.11`, so it really is 3.11.
 
 ```bash
 # one-time setup
-python -m venv .venv
-.venv/bin/python -m pip install -e .
+py -3.11 -m venv .venv
+.venv/Scripts/python -m pip install -e .
 
 # command line: download data (first run), backtest, print the report
-.venv/bin/python scripts/run_backtest.py RELIANCE.NS --start 2024-01-01 --end 2025-01-01
-.venv/bin/python scripts/run_backtest.py RELIANCE.NS TCS.NS HDFCBANK.NS INFY.NS      # one portfolio
-.venv/bin/python scripts/out_of_sample.py RELIANCE.NS TCS.NS HDFCBANK.NS INFY.NS      # choose on 2023, test on 2024
-.venv/bin/python scripts/demo.py                                                    # step-by-step demo of every module
+.venv/Scripts/python scripts/run_backtest.py RELIANCE.NS --start 2024-01-01 --end 2025-01-01
+.venv/Scripts/python scripts/run_backtest.py RELIANCE.NS TCS.NS HDFCBANK.NS INFY.NS      # one portfolio
+.venv/Scripts/python scripts/out_of_sample.py RELIANCE.NS TCS.NS HDFCBANK.NS INFY.NS      # choose on 2023, test on 2024
+.venv/Scripts/python scripts/demo.py                                                    # step-by-step demo of every module
 
 # web panel: two terminals
-.venv/bin/python -m uvicorn api.main:app --reload       # API at http://127.0.0.1:8000/docs
+.venv/Scripts/python -m uvicorn api.main:app --reload       # API at http://127.0.0.1:8000/docs
 cd frontend && npm install && npm run dev                # panel at http://localhost:5173
 ```
 
@@ -86,8 +88,8 @@ Useful CLI options: `--short/--long` (MA windows), `--sizing fixed|risk`, `--no-
 ## Testing
 
 ```bash
-.venv/bin/python -m pytest -q          # 364 tests
-.venv/bin/python -m ruff check .
+.venv/Scripts/python -m pytest -q          # 364 tests
+.venv/Scripts/python -m ruff check .
 cd frontend && npm test                # 92 Vitest tests
 cd frontend && npm run typecheck && npm run build
 ```
@@ -96,6 +98,32 @@ cd frontend && npm run typecheck && npm run build
 - **No look-ahead, tested at several levels:** the feed exposes no future bars; indicators and signals do not change when later bars are made wild; an end-to-end test changes future bars and checks nothing before them moves; the out-of-sample test **scrambles the test period** and asserts the training choice and in-sample numbers are identical, and records every date range the engine was given.
 - **Mutation checks by hand:** after writing tests I deliberately broke the code (for example ignored volatility in the slippage model, skipped the risk manager, removed a cost) and confirmed the tests failed, then confirmed the mutation had really been applied. This is manual, not an automated mutation-testing tool.
 - Regression: RELIANCE 2024 with default settings must stay at ₹97,350.46, with a byte-identical trade log.
+
+## Trade log: CSV column guide
+
+Every run writes one row per trade to `data/trades_<SYMBOL>_<start>_<end>.csv` (so runs do not overwrite each
+other); `--trade-log PATH` overrides the location. Blank means "not applicable". Money and prices are rounded to
+2 decimals in the file only.
+
+| Column | Meaning |
+|---|---|
+| `symbol`, `quantity` | what was traded and how many shares |
+| `entry_date`, `entry_price` | the entry bar and the actual fill price (slippage included) |
+| `stop_price` | the planned stop-loss (risk sizing only; blank for fixed sizing) |
+| `exit_date`, `exit_price` | the exit bar and fill price; blank while the trade is still open |
+| `exit_reason` | `stop` (stop-loss), `signal` (the strategy's own exit) or `open` (still held at the end) |
+| `holding_days` | number of **trading bars** between the entry bar and the exit bar (a same-bar stop-out is 0); for an open trade, bars held so far. It is not calendar days, so weekends and holidays do not count |
+| `gross_pnl` | `(exit - entry) x quantity`; slippage is already inside the prices |
+| `commissions` | entry + exit brokerage and charges |
+| `net_pnl` | `gross_pnl - commissions`: the realised P&L. The sum over closed trades always equals the portfolio's closed-trade P&L (a permanent test) |
+| `unrealised_pnl` | open trades only: `(last close - entry) x quantity - entry commission`; the exit costs are still to pay |
+| `return_pct` | `net_pnl` as a percent of the entry cost (entry value + entry commission) |
+| `planned_risk_pct` | the share of equity the sizing aimed to risk (2%) |
+| `actual_risk_pct` | `(entry - stop) x quantity / equity before the entry`; the cap makes it smaller and a gap-up entry makes it larger than planned |
+| `r_multiple` | `net_pnl / ((entry - stop) x quantity)`: -1 means lost exactly what the stop was meant to risk, -2.5 means a gap lost 2.5 times the plan |
+
+Entries that were cancelled (the bar opened at or below the planned stop) never filled, so they are not trades and
+do not appear in the file; the report counts them.
 
 ## Limitations and next steps
 
