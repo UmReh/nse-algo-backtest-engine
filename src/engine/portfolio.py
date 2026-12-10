@@ -33,12 +33,21 @@ class Portfolio:
         self.invested_curve: list[float] = []  # share of equity held in positions, per bar
         self.closed_trades: list[float] = []  # net P&L of each sale, costs included
         self._avg_cost: dict[str, float] = {}  # per share, commission included
+        self._stops: dict[str, float] = {}  # planned stop-loss of each open position
         self._last_price: dict[str, float] = {}
 
     @property
     def equity(self) -> float:
         """Cash plus positions valued at the latest known prices."""
         return self.cash + sum(q * self._last_price[s] for s, q in self.positions.items())
+
+    def avg_cost(self, symbol: str) -> float | None:
+        """Average entry price per share including the buy commission; None when flat."""
+        return self._avg_cost.get(symbol)
+
+    def stop_price(self, symbol: str) -> float | None:
+        """Planned stop-loss of the open position; None when flat or opened without a stop."""
+        return self._stops.get(symbol)
 
     def on_bar(self, bar: MarketEvent) -> None:
         """Mark to market at the bar's close and record one equity-curve point."""
@@ -82,6 +91,8 @@ class Portfolio:
             self.cash -= cost
             self.positions[s] = held + fill.quantity
             self._avg_cost[s] = basis / self.positions[s]
+            if fill.stop_price is not None:
+                self._stops[s] = fill.stop_price
         else:
             if fill.quantity > held:
                 raise ValueError(f"sell {fill.quantity} but only hold {held}")
@@ -90,5 +101,6 @@ class Portfolio:
             self.closed_trades.append(proceeds - fill.quantity * self._avg_cost[s])
             if fill.quantity == held:
                 del self.positions[s], self._avg_cost[s]
+                self._stops.pop(s, None)
             else:
                 self.positions[s] = held - fill.quantity

@@ -79,3 +79,49 @@ def test_order_for_another_symbol_stays_queued():
 def test_negative_costs_rejected():
     with pytest.raises(ValueError):
         SimBroker(brokerage=-1)
+
+
+def approved_with_stop(stop: float | None, side: Side = Side.BUY, qty: int = 100):
+    p = Portfolio(1_000_000)
+    p.on_bar(bar(D1, 100))
+    if side is Side.SELL:
+        p.on_fill(FillEvent("X", D1, Side.BUY, qty, 100, 0))
+    order = OrderEvent("X", D1, side, qty, stop)
+    return RiskManager(max_position_pct=1.0).review(order, 100, p).approved
+
+
+def test_buy_is_cancelled_when_the_bar_opens_at_or_below_its_planned_stop():
+    for open_ in (95, 96):  # below the stop, and exactly at it
+        b = SimBroker()
+        b.submit(approved_with_stop(96))
+        assert b.on_bar(bar(D2, open_)) == []  # no fill, so no costs either
+        assert len(b.cancelled) == 1
+        assert b.on_bar(bar(D3, 100)) == []  # and it does not come back later
+
+
+def test_buy_above_its_planned_stop_fills_and_carries_the_stop():
+    b = SimBroker()
+    b.submit(approved_with_stop(96))
+    (fill,) = b.on_bar(bar(D2, 97))
+    assert fill.stop_price == 96 and b.cancelled == []
+
+
+def test_a_sell_is_never_cancelled_by_a_stop_rule():
+    b = SimBroker()
+    b.submit(approved_with_stop(None, Side.SELL))
+    assert len(b.on_bar(bar(D2, 50))) == 1
+
+
+def test_execute_stop_applies_slippage_and_costs_on_the_bar_it_triggers():
+    b = SimBroker()  # 20 flat, 0.1% charges, 0.05% slippage
+    fill = b.execute_stop(approved_with_stop(None, Side.SELL, 200), bar(D1, 100), 96.0)
+    assert fill.date == D1  # the bar it triggers on, not a later one
+    assert fill.price == pytest.approx(96 * 0.9995)  # 95.952: a stop is not a guaranteed price
+    assert fill.commission == pytest.approx(20 + 0.001 * 95.952 * 200)  # 39.1904
+
+
+def test_execute_stop_refuses_raw_orders_and_buys():
+    with pytest.raises(TypeError):
+        SimBroker().execute_stop(OrderEvent("X", D1, Side.SELL, 10), bar(D1, 100), 96.0)
+    with pytest.raises(ValueError):
+        SimBroker().execute_stop(approved_with_stop(None, Side.BUY), bar(D1, 100), 96.0)

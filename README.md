@@ -19,6 +19,12 @@ Options: `--short/--long` (MA windows), `--cash`, `--db`, `--log-file`, `--offli
 `--sizing fixed|risk` (default `risk`): `fixed` buys 10% of equity per entry; `risk` risks 2% of equity per trade
 with a stop of 2 x ATR(14) below the entry, so every trade risks about the same rupees whatever the stock's
 volatility. `risk` needs 15 bars of history for the ATR; signals before that are skipped.
+With `--sizing risk` every buy carries a planned stop-loss (signal close - 2 x ATR). On each bar, if the bar's low reaches
+the stop the position is exited: at the stop, or at the open if the bar gapped below it (so the loss can exceed the plan),
+with slippage and costs like any exit. A buy whose bar opens at or below its stop is cancelled (no fill, no cost). The stop
+is checked before the strategy each bar, so a stop and an MA exit on the same bar resolve in favour of the stop.
+`--no-stops` ignores the stops, to compare the same sizing with and without them. The report shows stop exits, and for an
+open position its average cost, stop and unrealised P&L.
 `--max-position` (default 0.20): the risk manager's cap on a position's value as a share of equity. With the default
 cap, `risk` sizing is usually cut back by the cap (on RELIANCE the 2% rule asks for 50-65% of equity), so the cap,
 not the 2% rule, decides the size; try `--max-position 0.6` to let the 2% rule govern.
@@ -43,3 +49,7 @@ engine never resets it by itself. Sells stay allowed so open positions can be cl
 - An open position at the end is valued at the last close, not sold; it is excluded from closed-trade
   P&L and win rate. The report shows it separately.
 - Exposure is reported because buy-and-hold is 100% invested, so the two are not like-for-like.
+- Stops are simulated on daily bars: a stop is assumed to fill at the stop price (or the open on a gap) even on a day
+  that crashes through it intraday, so real fills on violent days would be worse than shown. The planned stop is fixed
+  at the signal close and is not re-based on the actual fill price, so a gap-up entry risks more than the planned 2%
+  (the log shows planned and actual risk for every risk-sized buy).

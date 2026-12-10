@@ -518,3 +518,72 @@ proposes 500 shares with stop 96, which the cap cuts to 200 and fills next day; 
 nothing. `tests/test_run_backtest.py`: default sizing is risk, options accepted and shown, bad values rejected.
 (My plan said the stop in the capped example would be 920; the hand-checked test showed it is 960, since the stop
 distance is 2 x ATR 20 = 40.)
+
+## Chunk 16 — Stop-loss exits (`engine.py`, `sim_broker.py`, `portfolio.py`, CLI report)
+
+**What I built:** Every risk-sized buy carries a planned stop (from Chunk 15). The planned stop travels
+order -> fill -> position. On each bar, if the bar's low is at or below a position's stop, the engine exits it:
+at the stop price, or at the bar's open if the bar gapped below the stop. The exit is a normal sell: it goes
+through the risk manager, then `SimBroker.execute_stop`, with slippage and costs. A buy whose entry bar opens
+at or below its planned stop is cancelled at fill time (no fill, no cost, logged). Every risk-sized buy logs its
+planned and actual risk. The portfolio exposes `avg_cost` and `stop_price`; the report shows stop exits, and for an
+open position its average cost, stop and unrealised P&L. `--no-stops` compares the same sizing without stops.
+
+**Key concepts:** stop-loss, gap risk, slippage on a triggered stop, intrabar assumptions on daily bars,
+ordering of events within a bar, planned vs actual risk, cancelling an order at execution time.
+
+**Design decision and trade-off:**
+- *Order of events decides conflicts.* Per bar: fills at the open, then the stop check, then mark to market, then
+  the strategy. If a stop and an MA exit land on the same bar, the stop exits first and the later MA signal finds
+  no position (stop wins). An MA exit queued yesterday fills at the open, before any intrabar stop, so it wins by
+  being earlier. Both are tested.
+- *Fill price = min(open, stop), then slippage.* Above the stop you get the stop; if the bar opened below it
+  you get the open, because nobody was there to buy at the stop. A triggered stop is a market order, so the fill
+  is slightly worse than the stop (95.952 for a 96 stop).
+- *The stop is live on the entry bar* (pessimistic: if low <= stop, assume it was hit). The exception is a bar
+  that opens at or below the planned stop: buying only to sell at the same price would pay costs twice for
+  nothing, so the entry is cancelled.
+- *The stop stays absolute.* It is fixed at signal close - 2 x ATR and not re-based on the fill. Trade-off: a
+  gap-up entry has a wider real stop distance than planned.
+
+**Planned vs actual risk (note):** the 2% is the plan, sized from the signal bar's close. The real risk is
+(fill price - stop) x quantity / equity, known only at the fill, so the log records both. Three things make them
+differ: (1) the position cap cuts the size, so the real risk is smaller (0.8% in the test scenario, 0.6-0.8% on
+RELIANCE); (2) a gap-up entry makes the distance larger (entry at 104 against a stop of 96 risks 1.6% instead of
+0.8%); (3) a gap-down through the stop makes the loss larger than planned (lost 10 a share against 4 planned). A
+stop limits risk only if it can be executed at its price; at best it is a trigger, not a guarantee.
+
+**Honest limits:** on daily bars we do not know the order of the open, low and high inside a day. The stop is
+assumed to fill at the stop price (or the open) even on a day that crashes through it intraday. On 2024-06-04
+(election-result day) RELIANCE opened at 1498 and traded down to 1359; the simulation fills the 1405.47 stop at
+1404.76, but a real market order that day could have filled far lower. Only gaps at the open are modelled.
+
+**What the real data showed (not evidence):** with the same sizing and 4 trades, stops ON ended at 97,350 (-2.65%)
+with 3 stop exits, stops OFF at 98,307 (-1.69%). The 2024-05-29 buy is the example: with stops it was stopped out
+on 2024-06-04 for -629; without stops the MA exit closed it on 2024-07-31 for +650: classic whipsaw. One year and four trades say nothing about
+whether stops help; they show the mechanism works and the comparison is possible.
+
+**Likely interview questions:**
+- Is a stop-loss a guaranteed price? No. Once triggered it becomes a market order: gaps, thin liquidity and
+  fast markets fill below the stop. The backtest models gaps at the open and slippage, and says what it does not model.
+- Your stop was at 96 and you lost 2,000 on 200 shares, why? The bar opened at 90, below the stop; you cannot
+  sell at 96 when the market starts at 90. That is gap risk, and why position size cannot rely on the stop alone.
+- If a stop and a signal-based exit happen on the same bar, which wins and why? The stop, because it is checked
+  first in the bar and by then the position is gone; it is a documented, tested ordering, not an accident.
+- Why cancel an entry that opens below its stop instead of buying and stopping out? You would pay costs twice
+  to end up exactly flat; not entering is the intended behaviour of "buy only if the stop is still below the price".
+- What is the difference between planned and actual risk? See the note above.
+
+**How it is tested:** `tests/test_engine.py` (end to end, constant-range bars so ATR = 2, 200 shares, stop 96):
+stop hit exits at 96 for -800 and equity 99,200; gap-down exits at the open 90 for -2,000; stop never hit leaves
+the position open; same-bar stop and MA exit gives exactly buy and one stop-sell and the MA signal makes no order;
+an MA exit queued earlier fills at the open (99) and the stop never fires; stop exit pays slippage and commission
+(95.952, 39.19); the stop exit was reviewed by the risk manager; changing bars after the stop bar changes
+nothing up to it; entry cancelled when open is below the stop (and when equal): no fills, equity stays 100,000,
+the log has the entry_cancelled line with open 95 and stop 96; the stop is live on the entry bar (buy at 97,
+stopped out at 96 the same day); planned risk 2.0 and actual risk 0.8 (entry at 100) and 1.6 (gap-up entry at 104);
+`use_stops=False` and fixed sizing have no stop exits. `tests/test_sim_broker.py`: cancellation, `execute_stop` costs,
+refusal of raw orders and buys. `tests/test_portfolio.py`: stop stored and cleared, `avg_cost` with commission.
+`tests/test_events.py` and `tests/test_run_backtest.py`: the new fields and the report. I also checked the tests by
+breaking the code on purpose: ignoring the gap fails the gap test; removing the cancellation fails three tests;
+disabling stops fails six.

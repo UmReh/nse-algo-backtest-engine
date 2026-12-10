@@ -135,3 +135,21 @@ def test_bad_sizing_or_max_position_is_rejected(db, tmp_path, capsys):
     assert exc.value.code == 2  # argparse's own usage error
     assert cli.main(plain_args(db, tmp_path, "--max-position", "1.5")) == 1
     assert "--max-position" in capsys.readouterr().err
+
+
+def test_report_for_an_open_risk_sized_position_shows_cost_stop_and_unrealised_pnl(
+    db, tmp_path, capsys
+):
+    assert run(db, tmp_path, "--sizing", "risk") == 0  # ZIGZAG: one late buy, still open at the end
+    out = capsys.readouterr().out
+    assert "Stops: on" in out and "Stop exits" in out
+    assert "Open position:" in out and "average cost" in out and "unrealised P&L" in out
+    assert "stop none" not in out  # a risk-sized entry carries its stop
+
+
+def test_stop_status_line_for_each_mode(db, tmp_path, capsys):
+    assert run(db, tmp_path, "--sizing", "fixed") == 0
+    assert "Stops: none (fixed sizing has no stops)" in capsys.readouterr().out
+    assert run(db, tmp_path, "--sizing", "risk", "--no-stops") == 0
+    out = capsys.readouterr().out
+    assert "Stops: off (--no-stops)" in out and "stop none" in out  # position opened without a stop

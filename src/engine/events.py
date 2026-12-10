@@ -77,6 +77,9 @@ class FillEvent:
     quantity: int
     price: float
     commission: float
+    stop_price: float | None = (
+        None  # copied from the buy order; the portfolio keeps it with the position
+    )
 
     def __post_init__(self) -> None:
         if self.quantity <= 0:
@@ -85,3 +88,5 @@ class FillEvent:
             raise ValueError("price must be positive")
         if self.commission < 0:
             raise ValueError("commission must be >= 0")
+        if self.stop_price is not None and self.stop_price <= 0:
+            raise ValueError("stop_price must be positive")

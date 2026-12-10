@@ -137,3 +137,26 @@ def test_exit_orders_have_no_stop_and_bad_sizing_is_rejected():
     assert p.order_from_signal(SignalEvent("X", D, SignalType.EXIT), atr=10).stop_price is None
     with pytest.raises(ValueError):
         Portfolio(100_000, sizing="weird")
+
+
+def test_stop_is_stored_with_the_position_and_cleared_when_it_closes():
+    p = Portfolio(100_000)
+    assert p.stop_price("X") is None and p.avg_cost("X") is None  # flat
+    p.on_fill(FillEvent("X", D, Side.BUY, 100, 50, 20, 45.0))
+    assert p.stop_price("X") == 45.0
+    p.on_fill(fill(Side.SELL, 100, 60, 20))
+    assert p.stop_price("X") is None and p.avg_cost("X") is None
+
+
+def test_avg_cost_includes_the_buy_commission():
+    p = Portfolio(100_000)
+    p.on_fill(fill(Side.BUY, 100, 50, 20))  # (5,000 + 20) / 100
+    assert p.avg_cost("X") == pytest.approx(50.2)
+    p.on_fill(fill(Side.SELL, 40, 60, 0))  # a partial sale keeps the average cost and the stop
+    assert p.avg_cost("X") == pytest.approx(50.2)
+
+
+def test_a_buy_without_a_stop_leaves_no_stop():
+    p = Portfolio(100_000)
+    p.on_fill(fill(Side.BUY, 10, 50))
+    assert p.stop_price("X") is None

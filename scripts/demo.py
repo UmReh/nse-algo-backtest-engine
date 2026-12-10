@@ -9,7 +9,7 @@ import importlib.util
 import logging
 import sqlite3
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -472,4 +472,122 @@ for label, sizing, cap in [
     )
 print(
     "Only the cap-60% row lets the 2% rule actually decide the size; with the 20% cap the cap does."
+)
+
+title("Chunk 16: stop-loss exits")
+PRELUDE = [
+    (100, 101, 99, 100)
+] * 21  # open, high, low, close: ATR is exactly 2, so the stop is 100 - 4 = 96
+
+
+def make_bars(tail):
+    rows = PRELUDE + tail
+    out = pd.DataFrame(
+        [(date(2024, 1, 1) + timedelta(days=i), *r, 100) for i, r in enumerate(rows)],
+        columns=["date", "open", "high", "low", "close", "volume"],
+    )
+    return out.assign(date=lambda d: pd.to_datetime(d["date"]))
+
+
+class BuyAtIndex20(Strategy):
+    def on_bar(self, bar):
+        is_20 = bar.date == date(2024, 1, 1) + timedelta(days=20)
+        return SignalEvent(bar.symbol, bar.date, SignalType.LONG) if is_20 else None
+
+
+def quiet_log(path):
+    setup_logging(path)
+    for h in logging.getLogger("engine").handlers:
+        if not isinstance(h, logging.FileHandler):
+            h.setLevel(logging.WARNING)
+
+
+def story(label, tail, expect):
+    quiet_log("data/story16.log")
+    res = run_backtest(
+        "X", make_bars(tail), BuyAtIndex20(), broker=SimBroker(0, 0, 0), sizing="risk"
+    )
+    print(f"\n{label}")
+    for f in res.fills:
+        tag = "  <- stop exit" if any(f is x for x in res.stop_fills) else ""
+        print(f"  {f.date}  {f.side.value:<4} {f.quantity} @ {f.price:.2f}{tag}")
+    if not res.fills:
+        print("  no fills at all")
+    print(
+        f"  closed-trade P&L {res.portfolio.closed_trades}   final equity {res.metrics.final_equity:,.2f}"
+        f"   (hand check: {expect})"
+    )
+    return res
+
+
+print(
+    "Setup: buy signal on 2024-01-21 with ATR 2 -> 200 shares (after the 20% cap), planned stop 96."
+)
+story(
+    "A) Normal stop hit: bar opens 99, trades down to a low of 95 -> exit AT THE STOP (96)",
+    [(100, 101, 99.5, 100), (99, 100, 95, 96)],
+    "(96 - 100) x 200 = -800",
+)
+story(
+    "B) Gap down: bar OPENS at 90, below the stop -> exit AT THE OPEN (90), not 96",
+    [(100, 101, 99.5, 100), (90, 91, 88, 89)],
+    "(90 - 100) x 200 = -2000: lost 10 a share, planned 4",
+)
+story(
+    "C) Entry cancelled: the entry bar opens at 95, at/below the planned stop of 96",
+    [(95, 96, 94, 95), (95, 96, 94, 95)],
+    "no fill, no costs, equity stays 100,000",
+)
+cancel_line = next(
+    ln
+    for ln in Path("data/story16.log").read_text(encoding="utf-8").splitlines()
+    if "entry_cancelled" in ln
+)
+print("  log line:", cancel_line)
+
+print("\nD) Planned vs actual risk, logged on every risk-sized buy (planned is 2% of equity):")
+for open_ in (100, 104):
+    story_rows = [(open_, open_ + 1, open_ - 0.5, open_), (open_, open_ + 1, open_ - 0.5, open_)]
+    quiet_log("data/story16.log")
+    run_backtest(
+        "X", make_bars(story_rows), BuyAtIndex20(), broker=SimBroker(0, 0, 0), sizing="risk"
+    )
+    line = next(
+        ln
+        for ln in Path("data/story16.log").read_text(encoding="utf-8").splitlines()
+        if '"event": "fill"' in ln and '"BUY"' in ln
+    )
+    d = __import__("json").loads(line)["data"]
+    print(
+        f"  entry at open {open_}: stop {d['stop']}, planned risk {d['planned_risk_pct']}%, "
+        f"ACTUAL risk {d['actual_risk_pct']}%   ((fill - stop) x qty / equity)"
+    )
+print("  (a gap-up entry keeps the old absolute stop, so it risks more than planned)")
+
+print("\nE) Real data: same sizing, with and without stops")
+print(
+    f"{'set-up':<22}{'final equity':>14}{'return':>9}{'max DD':>8}{'trades':>8}{'stop exits':>12}{'cancelled':>11}"
+)
+runs = {}
+for label, stops in [("risk 2%, stops ON", True), ("risk 2%, stops OFF", False)]:
+    setup_logging(level=logging.WARNING)
+    res = run_backtest(symbol, df, MACrossover(10, 30), sizing="risk", use_stops=stops)
+    runs[label] = res
+    mm = res.metrics
+    print(
+        f"{label:<22}{mm.final_equity:>14,.2f}{mm.total_return:>9.2%}{mm.max_drawdown:>8.2%}"
+        f"{mm.num_trades:>8}{len(res.stop_fills):>12}{res.cancelled_entries:>11}"
+    )
+on = runs["risk 2%, stops ON"]
+print("\nEvery stop exit on the real data (stop level comes from the buy it protects):")
+print(f"{'date':<12}{'stop':>9}{'bar open':>10}{'bar low':>9}{'fill price':>12}")
+last_stop = None
+for f in on.fills:
+    if f.side.value == "BUY":
+        last_stop = f.stop_price
+    elif any(f is x for x in on.stop_fills):
+        row = df[df["date"].dt.date == f.date].iloc[0]
+        print(f"{f.date!s:<12}{last_stop:>9.2f}{row.open:>10.2f}{row.low:>9.2f}{f.price:>12.2f}")
+print(
+    "The fill is a little below the stop (slippage), or at the open when the bar gapped through it."
 )

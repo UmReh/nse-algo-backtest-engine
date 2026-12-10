@@ -33,6 +33,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--cash", type=float, default=100_000.0)
     p.add_argument("--sizing", choices=["fixed", "risk"], default="risk",
                    help="fixed: 10%% of equity per entry; risk: 2%% of equity at risk, stop = 2 x ATR(14)")  # fmt: skip
+    p.add_argument("--no-stops", action="store_true",
+                   help="ignore the planned stop-loss (risk sizing only), to compare with and without")  # fmt: skip
     p.add_argument("--max-position", type=float, default=0.20,
                    help="risk manager cap: max position value as a fraction of equity")  # fmt: skip
     p.add_argument("--db", default="data/market.db")
@@ -54,12 +56,25 @@ def report(args: argparse.Namespace, result: BacktestResult, bars) -> None:
     how = ("2% of equity at risk per trade, stop = 2 x ATR(14)" if args.sizing == "risk"
            else "10% of equity per entry")  # fmt: skip
     print(f"Start cash {args.cash:,.2f}")
-    print(f"Sizing: {args.sizing} ({how}), position cap {args.max_position:.0%} of equity\n")
+    print(f"Sizing: {args.sizing} ({how}), position cap {args.max_position:.0%} of equity")
+    if args.sizing == "fixed":
+        stops = "none (fixed sizing has no stops)"
+    elif args.no_stops:
+        stops = "off (--no-stops)"
+    else:
+        stops = "on (exit at the stop, or at the open if the bar gapped below it)"
+    print(f"Stops: {stops}\n")
     print(f"Final equity   {m.final_equity:>14,.2f}")
     print(f"Total return   {m.total_return:>14.2%}")
     print(f"Max drawdown   {m.max_drawdown:>14.2%}")
     print(f"Sharpe         {m.sharpe:>14.2f}   (annualised, risk-free = 0)")
     print(f"Closed trades  {m.num_trades:>14}   win rate {m.win_rate:.0%}")
+    exits = sum(f.side.value == "SELL" for f in result.fills)
+    print(f"Stop exits     {len(result.stop_fills):>14}   of {exits} exits")
+    if result.cancelled_entries:
+        print(
+            f"Entries cancelled {result.cancelled_entries:>11}   (opened at/below the planned stop: no fill, no cost)"
+        )
     print(f"Buy and hold   {last / first - 1:>14.2%}   (context: same bars, no strategy)")
     print(f"Exposure       {m.pct_bars_invested:>14.0%}   of bars invested; on average "
           f"{m.avg_equity_invested:.1%} of equity")  # fmt: skip
@@ -67,14 +82,20 @@ def report(args: argparse.Namespace, result: BacktestResult, bars) -> None:
     print("\nClosed-trade P&L (after costs):", [round(t, 2) for t in pf.closed_trades])
     print(f"\n{'date':<12}{'side':<6}{'qty':>5}{'price':>12}{'commission':>12}")
     for f in result.fills:
+        tag = "  (stop)" if any(f is x for x in result.stop_fills) else ""
         print(
-            f"{f.date!s:<12}{f.side.value:<6}{f.quantity:>5}{f.price:>12.2f}{f.commission:>12.2f}"
+            f"{f.date!s:<12}{f.side.value:<6}{f.quantity:>5}{f.price:>12.2f}{f.commission:>12.2f}{tag}"
         )
     if pf.positions:
         for symbol, qty in pf.positions.items():
             value = qty * last
             print(f"\nOpen position: {qty} {symbol} @ last close {last:.2f} = {value:,.2f} "
                   f"({value / m.final_equity:.1%} of final equity)")  # fmt: skip
+            cost, stop = pf.avg_cost(symbol), pf.stop_price(symbol)
+            unrealised = qty * (last - cost)
+            stop_text = "none" if stop is None else f"{stop:.2f}"
+            print(f"  average cost {cost:.2f} (incl. buy commission), stop {stop_text}, "
+                  f"unrealised P&L {unrealised:+,.2f} (before the exit costs still to pay)")  # fmt: skip
         print("  (included in final equity, but not counted in closed trades or win rate)")
     else:
         print("\nOpen position: none")
@@ -119,7 +140,15 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(h, logging.FileHandler):
             h.setLevel(logging.WARNING)
     try:
-        result = run_backtest(args.symbol, bars, strategy, args.cash, risk=risk, sizing=args.sizing)
+        result = run_backtest(
+            args.symbol,
+            bars,
+            strategy,
+            args.cash,
+            risk=risk,
+            sizing=args.sizing,
+            use_stops=not args.no_stops,
+        )
     except ValueError as e:
         return fail(str(e))  # e.g. "bad data for X: high_below_low on 2024-01-25"
     report(args, result, bars)

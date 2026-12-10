@@ -244,3 +244,170 @@ def test_fixed_sizing_is_still_available_and_unchanged():
         sizing="fixed",
     )
     assert [f.quantity for f in r.fills] == [100]  # 10% of 100,000 / 100, whatever the ATR
+
+
+# ---------------------------------------------------------------- stop-loss exits (Chunk 16)
+# 21 flat bars (open = close = 100, range 99-101) make ATR exactly 2. A buy signal on bar 21
+# (index 20) sizes 500 shares (2% of 100,000 / stop distance 4), the 20% cap cuts it to 200,
+# and the planned stop is 100 - 4 = 96. The buy fills at the next open.
+PRELUDE = [(100, 101, 99, 100)] * 21
+QUIET = (100, 101, 99.5, 100)  # a bar whose low (99.5) stays above the 96 stop
+
+
+def ohlc(rows) -> pd.DataFrame:
+    df = pd.DataFrame(
+        [(day(i), *r, 100) for i, r in enumerate(rows)],
+        columns=["date", "open", "high", "low", "close", "volume"],
+    )
+    return df.assign(date=lambda d: pd.to_datetime(d["date"]))
+
+
+def stop_run(tail, plan=None, broker=None, **kwargs):
+    strategy = Scripted({20: SignalType.LONG, **(plan or {})})
+    return run_backtest(
+        "X",
+        ohlc(PRELUDE + tail),
+        strategy,
+        broker=broker or SimBroker(0, 0, 0),
+        sizing="risk",
+        **kwargs,
+    )
+
+
+def read_log(path) -> list[dict]:
+    import json
+
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+
+
+STOP_BAR = (99, 100, 95, 96)  # opens above the stop (99), trades down through 96 to a low of 95
+
+
+def test_stop_hit_exits_at_the_stop_price():
+    r = stop_run([QUIET, STOP_BAR, (96, 97, 95, 96)])
+    assert [(f.side.value, f.quantity, f.price, f.date) for f in r.fills] == [
+        ("BUY", 200, 100, day(21)),
+        ("SELL", 200, 96, day(22)),  # the stop, not the 95 low and not the 96 close of the bar
+    ]
+    assert r.portfolio.closed_trades == [-800]  # (96 - 100) x 200
+    assert r.metrics.final_equity == 99_200 and r.portfolio.positions == {}
+    assert r.stop_fills == [r.fills[1]]
+
+
+def test_gap_down_through_the_stop_exits_at_the_open_with_a_bigger_loss():
+    r = stop_run([QUIET, (90, 91, 88, 89), (89, 90, 88, 89)])
+    assert r.fills[1].price == 90  # the open, not the 96 stop: nobody was there to buy at 96
+    assert r.portfolio.closed_trades == [-2_000]  # 10 a share lost, against 4 a share planned
+    assert r.metrics.final_equity == 98_000
+
+
+def test_stop_never_hit_leaves_the_position_open():
+    r = stop_run([QUIET, QUIET, QUIET])
+    assert r.stop_fills == [] and r.portfolio.positions == {"X": 200}
+    assert r.metrics.final_equity == 100_000 and r.portfolio.closed_trades == []
+
+
+def test_stop_and_ma_exit_on_the_same_bar_stop_wins(tmp_path):
+    setup_logging(tmp_path / "a.log")
+    # the EXIT signal comes at the close of the bar whose low hit the stop
+    r = stop_run([QUIET, STOP_BAR, (96, 97, 95, 96), (96, 97, 95, 96)], plan={22: SignalType.EXIT})
+    assert [f.side.value for f in r.fills] == ["BUY", "SELL"] and len(r.stop_fills) == 1
+    log = read_log(tmp_path / "a.log")
+    assert not [
+        e for e in log if e["event"] == "order" and e["data"]["side"] == "SELL"
+    ]  # no second exit
+    assert any(e["event"] == "no_order" and e["data"]["date"] == str(day(22)) for e in log)
+
+
+def test_an_ma_exit_that_fills_at_the_open_beats_a_stop_later_in_the_same_bar():
+    # EXIT is decided at the close of the quiet bar (index 21); it fills at the next open (99),
+    # before that bar's low of 95 could trigger the stop. Earlier in time wins.
+    r = stop_run([QUIET, STOP_BAR, (96, 97, 95, 96)], plan={21: SignalType.EXIT})
+    assert [(f.side.value, f.price) for f in r.fills] == [("BUY", 100), ("SELL", 99)]
+    assert r.stop_fills == [] and r.portfolio.closed_trades == [-200]
+
+
+def test_stop_exit_pays_slippage_and_commission():
+    r = stop_run([QUIET, STOP_BAR, (96, 97, 95, 96)], broker=SimBroker())
+    stop_fill = r.stop_fills[0]
+    assert stop_fill.price == pytest.approx(96 * 0.9995)  # a triggered stop is a market order
+    assert stop_fill.commission == pytest.approx(20 + 0.001 * 96 * 0.9995 * 200)
+
+
+def test_stop_exit_goes_through_the_risk_manager():
+    risk = SpyRisk()
+    r = stop_run([QUIET, STOP_BAR, (96, 97, 95, 96)], risk=risk)
+    assert [(a.order.side.value, a.order.quantity) for a in risk.approved] == [
+        ("BUY", 200),
+        ("SELL", 200),
+    ]
+    assert len(r.stop_fills) == 1
+
+
+def test_changing_bars_after_the_stop_changes_nothing_up_to_it():
+    calm = stop_run([QUIET, STOP_BAR] + [(96, 97, 95, 96)] * 3)
+    wild = stop_run([QUIET, STOP_BAR] + [(500, 600, 400, 550)] * 3)
+    cut = 23  # bars 0..22 are everything up to and including the stop bar
+    assert calm.portfolio.equity_curve[:cut] == wild.portfolio.equity_curve[:cut]
+    assert [f for f in calm.fills if f.date <= day(22)] == [
+        f for f in wild.fills if f.date <= day(22)
+    ]
+
+
+def test_entry_cancelled_when_the_bar_opens_below_the_planned_stop(tmp_path):
+    setup_logging(tmp_path / "a.log")
+    r = stop_run([(95, 96, 94, 95), (95, 96, 94, 95), (95, 96, 94, 95)])  # opens at 95, stop is 96
+    assert r.fills == [] and r.portfolio.positions == {} and r.cancelled_entries == 1
+    assert {e for _, e in r.portfolio.equity_curve} == {
+        100_000
+    }  # no fill, no costs, equity untouched
+    cancelled = [e for e in read_log(tmp_path / "a.log") if e["event"] == "entry_cancelled"]
+    assert len(cancelled) == 1
+    assert cancelled[0]["data"]["reason"] == "opened at/below planned stop"
+    assert (cancelled[0]["data"]["open"], cancelled[0]["data"]["stop"]) == (95.0, 96.0)
+
+
+def test_entry_is_also_cancelled_when_the_open_equals_the_stop():
+    r = stop_run([(96, 97, 95, 96), (96, 97, 95, 96)], broker=SimBroker())  # default costs
+    assert r.fills == [] and r.cancelled_entries == 1 and r.portfolio.cash == 100_000
+
+
+def test_stop_is_live_on_the_entry_bar():
+    # opens at 97 (above the stop, so the buy goes ahead) and trades down to 94 the same day
+    r = stop_run([(97, 98, 94, 95), (95, 96, 94, 95)])
+    assert [(f.side.value, f.price, f.date) for f in r.fills] == [
+        ("BUY", 97, day(21)),
+        ("SELL", 96, day(21)),  # stopped out on the day it was bought
+    ]
+    assert r.portfolio.closed_trades == [-200]
+
+
+@pytest.mark.parametrize("open_,expected_actual", [(100, 0.8), (104, 1.6)])
+def test_buy_fill_logs_planned_and_actual_risk(tmp_path, open_, expected_actual):
+    setup_logging(tmp_path / "a.log")
+    stop_run([(open_, open_ + 1, open_ - 0.5, open_), (open_, open_ + 1, open_ - 0.5, open_)])
+    fill = next(
+        e
+        for e in read_log(tmp_path / "a.log")
+        if e["event"] == "fill" and e["data"]["side"] == "BUY"
+    )
+    assert fill["data"]["planned_risk_pct"] == 2.0
+    # (fill price - stop) x quantity / equity: 4 x 200 / 100,000 = 0.8%; a gap-up entry at 104 risks 8 x 200 = 1.6%
+    assert fill["data"]["actual_risk_pct"] == expected_actual
+    assert fill["data"]["stop"] == 96.0
+
+
+def test_use_stops_false_ignores_the_planned_stop():
+    r = stop_run([QUIET, (90, 91, 88, 89), (89, 90, 88, 89)], use_stops=False)
+    assert r.stop_fills == [] and r.portfolio.positions == {"X": 200}
+    assert r.fills[0].stop_price is None
+
+
+def test_fixed_sizing_has_no_stops():
+    crash = ohlc([(100, 101, 99, 100)] * 21 + [(100, 101, 99, 100), (60, 61, 50, 55)])
+    r = run_backtest(
+        "X", crash, Scripted({20: SignalType.LONG}), broker=SimBroker(0, 0, 0), sizing="fixed"
+    )
+    assert r.stop_fills == [] and r.portfolio.positions == {
+        "X": 100
+    }  # still holding through the crash
