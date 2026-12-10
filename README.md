@@ -88,13 +88,13 @@ Useful CLI options: `--short/--long` (MA windows), `--sizing fixed|risk`, `--no-
 ## Testing
 
 ```bash
-.venv/Scripts/python -m pytest -q          # 390 tests
+.venv/Scripts/python -m pytest -q          # 391 tests
 .venv/Scripts/python -m ruff check .
 cd frontend && npm test                # 99 Vitest tests
 cd frontend && npm run typecheck && npm run build
 ```
 
-- **390 Python tests** (one file per module, small hand-made datasets whose answers can be checked by hand) and **99 Vitest tests** (API client, formatting, CSV, components rendered to HTML, and drift-guard tests that read the Python source so the UI cannot silently disagree with the engine).
+- **391 Python tests** (one file per module, small hand-made datasets whose answers can be checked by hand) and **99 Vitest tests** (API client, formatting, CSV, components rendered to HTML, and drift-guard tests that read the Python source so the UI cannot silently disagree with the engine).
 - **No look-ahead, tested at several levels:** the feed exposes no future bars; indicators and signals do not change when later bars are made wild; an end-to-end test changes future bars and checks nothing before them moves; the out-of-sample test **scrambles the test period** and asserts the training choice and in-sample numbers are identical, and records every date range the engine was given.
 - **Mutation checks by hand:** after writing tests I deliberately broke the code (for example ignored volatility in the slippage model, skipped the risk manager, removed a cost) and confirmed the tests failed, then confirmed the mutation had really been applied. This is manual, not an automated mutation-testing tool.
 - Regression: RELIANCE 2024 with default settings must stay at ₹97,350.46, with a byte-identical trade log.
@@ -139,7 +139,7 @@ With `DEMO_MODE=1`:
 Deploy steps:
 1. Push this repository to GitHub and import it in Vercel (**Root Directory:** `./`, **Framework Preset:** Other). `vercel.json` supplies the install command, the build command (`scripts/vercel_build.sh`), the output folder (`frontend/dist`) and the `/api/*` routing.
 2. Add the environment variable `DEMO_MODE` = `1` (optionally `ALLOWED_ORIGINS` if another site must call the API).
-3. Deploy. The function installs only `requirements.txt` (fastapi, pydantic, pandas; about 172 MB unzipped for Linux, under Vercel's 250 MB limit). yfinance is used only by the build step (`requirements-build.txt`).
+3. Deploy. The function installs only the runtime `dependencies` in `pyproject.toml` (fastapi, pydantic, pandas and what they need; about 173 MB unzipped for Linux, under the 225 MB limit). yfinance is used only by the build step (`requirements-build.txt`), in a virtual environment outside the project folder so it is never packed into the function.
 4. To try the demo configuration locally: `.venv/Scripts/python scripts/build_demo_data.py`, then `DEMO_MODE=1 .venv/Scripts/python -m uvicorn --app-dir api index:app --port 8001` and, in `frontend/`, `API_URL=http://127.0.0.1:8001 npm run dev`.
 
 ## Limitations and next steps

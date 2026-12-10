@@ -7,7 +7,7 @@
   "functions": {
     "api/index.py": {
       "includeFiles": "{src/**,api/market.db}",
-      "excludeFiles": "{frontend/**,tests/**,docs/**,data/**,scripts/**,.git/**}",
+      "excludeFiles": "{frontend/**,tests/**,docs/**,data/**,scripts/**,node_modules/**,.venv/**,.build-venv/**,.git/**,**/*.md}",
       "maxDuration": 60
     }
   },

@@ -6,6 +6,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tomllib
 from datetime import date
 from pathlib import Path
 
@@ -266,8 +267,10 @@ def test_the_function_installs_only_what_it_needs():
         if line and not line.startswith("#")
     }
     assert names == {"fastapi", "pydantic", "pandas"}  # no yfinance, uvicorn, pytest or httpx
-    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'dependencies = ["pandas", "fastapi", "pydantic"]' in pyproject
+    # Vercel installs from pyproject.toml: exactly these, with the same pins, and no optional group
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    pins = (ROOT / "requirements.txt").read_text(encoding="utf-8").split("\n")
+    assert sorted(project["dependencies"]) == sorted(x for x in pins if x and not x.startswith("#"))
 
 
 def ignored_by(patterns: str, files: list[str], tmp_path: Path) -> list[str]:
@@ -304,3 +307,17 @@ def test_only_network_errors_are_blamed_on_yahoo():
     assert is_network_error(ConnectionError("refused")) and is_network_error(TimeoutError())
     assert not is_network_error(ModuleNotFoundError("No module named 'engine.data.ingest'"))
     assert not is_network_error(KeyError("close")) and not is_network_error(PermissionError("x"))
+
+
+def test_nothing_big_is_packed_into_the_function():
+    config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
+    excluded = config["functions"]["api/index.py"]["excludeFiles"]
+    for pattern in ("frontend/**", "tests/**", "docs/**", "scripts/**", "node_modules/**",
+                    ".venv/**", ".build-venv/**", "**/*.md"):  # fmt: skip
+        assert pattern in excluded
+    assert "src/" not in excluded and "api/" not in excluded
+    assert len(excluded) <= 256  # Vercel's limit for this field
+    # the build's own virtual environment must be created outside the project folder
+    script = (ROOT / "scripts" / "vercel_build.sh").read_text(encoding="utf-8")
+    assert 'VENV="${TMPDIR:-/tmp}/build-venv"' in script
+    assert "venv .build-venv" not in script

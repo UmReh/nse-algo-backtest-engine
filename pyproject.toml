@@ -3,8 +3,9 @@ name = "algo-engine"
 version = "0.1.0"
 description = "Small event-driven backtesting engine with a risk layer, for Indian equities"
 requires-python = ">=3.11"
-# The runtime needs only these three (this is also what the public demo installs).
-dependencies = ["pandas", "fastapi", "pydantic"]
+# The runtime needs only these three. The deployed function installs exactly this list (Vercel reads
+# this file, not requirements.txt, and skips the optional groups), so the versions are pinned here.
+dependencies = ["pandas==3.1.2", "fastapi==0.166.0", "pydantic==2.14.4"]
 
 [project.optional-dependencies]
 # downloading data from Yahoo; tests, lint and the local server
