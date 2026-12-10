@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -267,3 +268,39 @@ def test_the_function_installs_only_what_it_needs():
     assert names == {"fastapi", "pydantic", "pandas"}  # no yfinance, uvicorn, pytest or httpx
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert 'dependencies = ["pandas", "fastapi", "pydantic"]' in pyproject
+
+
+def ignored_by(patterns: str, files: list[str], tmp_path: Path) -> list[str]:
+    """Which of `files` the ignore patterns remove, using git's own gitignore matching."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text(patterns, encoding="utf-8")
+    # bytes, not text: Windows text mode would add \r to every path and nothing would match properly
+    out = subprocess.run(
+        ["git", "-C", str(tmp_path), "-c", "core.excludesFile=", "check-ignore", "--no-index", "--stdin"],
+        input="\n".join(files).encode(), capture_output=True, check=False,
+    )  # fmt: skip
+    return out.stdout.decode().splitlines()
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_vercelignore_removes_no_code(tmp_path):
+    files = [
+        p.relative_to(ROOT).as_posix()
+        for folder in ("src", "api", "scripts", "frontend/src")
+        for p in (ROOT / folder).rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts
+    ]
+    assert "src/engine/data/ingest.py" in files and "api/index.py" in files
+    patterns = (ROOT / ".vercelignore").read_text(encoding="utf-8")
+    assert ignored_by(patterns, files, tmp_path / "real") == []
+    # the check itself works: the unanchored pattern that broke the first deploy is caught
+    assert "src/engine/data/ingest.py" in ignored_by("data\n", files, tmp_path / "bad")
+
+
+def test_only_network_errors_are_blamed_on_yahoo():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from build_demo_data import is_network_error
+
+    assert is_network_error(ConnectionError("refused")) and is_network_error(TimeoutError())
+    assert not is_network_error(ModuleNotFoundError("No module named 'engine.data.ingest'"))
+    assert not is_network_error(KeyError("close")) and not is_network_error(PermissionError("x"))

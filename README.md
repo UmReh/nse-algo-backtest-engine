@@ -88,13 +88,13 @@ Useful CLI options: `--short/--long` (MA windows), `--sizing fixed|risk`, `--no-
 ## Testing
 
 ```bash
-.venv/Scripts/python -m pytest -q          # 388 tests
+.venv/Scripts/python -m pytest -q          # 390 tests
 .venv/Scripts/python -m ruff check .
 cd frontend && npm test                # 99 Vitest tests
 cd frontend && npm run typecheck && npm run build
 ```
 
-- **388 Python tests** (one file per module, small hand-made datasets whose answers can be checked by hand) and **99 Vitest tests** (API client, formatting, CSV, components rendered to HTML, and drift-guard tests that read the Python source so the UI cannot silently disagree with the engine).
+- **390 Python tests** (one file per module, small hand-made datasets whose answers can be checked by hand) and **99 Vitest tests** (API client, formatting, CSV, components rendered to HTML, and drift-guard tests that read the Python source so the UI cannot silently disagree with the engine).
 - **No look-ahead, tested at several levels:** the feed exposes no future bars; indicators and signals do not change when later bars are made wild; an end-to-end test changes future bars and checks nothing before them moves; the out-of-sample test **scrambles the test period** and asserts the training choice and in-sample numbers are identical, and records every date range the engine was given.
 - **Mutation checks by hand:** after writing tests I deliberately broke the code (for example ignored volatility in the slippage model, skipped the risk manager, removed a cost) and confirmed the tests failed, then confirmed the mutation had really been applied. This is manual, not an automated mutation-testing tool.
 - Regression: RELIANCE 2024 with default settings must stay at ₹97,350.46, with a byte-identical trade log.

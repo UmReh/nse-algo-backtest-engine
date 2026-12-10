@@ -1,8 +1,10 @@
-node_modules
-frontend/node_modules
-.venv
-.build-venv
-data
-docs/plans
+# Gitignore rules: a pattern without a leading "/" matches at ANY depth ("data" also hit src/engine/data/).
+# Every folder here is anchored to the project root; tests/test_demo.py checks no code is matched.
+/node_modules/
+/frontend/node_modules/
+/.venv/
+/.build-venv/
+/data/
+/docs/plans/
+__pycache__/
 *.pyc
-__pycache__

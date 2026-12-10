@@ -16,6 +16,7 @@ import os
 import sqlite3
 import stat
 import sys
+import traceback
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -73,19 +74,45 @@ def build(out: Path, symbols=SYMBOLS, start=START, end=END) -> list[str]:
     return []
 
 
+NETWORK_MODULES = {
+    "requests",
+    "curl_cffi",
+    "urllib",
+    "urllib3",
+    "http",
+    "socket",
+    "ssl",
+    "yfinance",
+}
+
+
+def is_network_error(error: BaseException) -> bool:
+    """True for connection/HTTP failures, the only case where "Yahoo may be blocking" is honest."""
+    if isinstance(error, (ConnectionError, TimeoutError)):
+        return True
+    return type(error).__module__.split(".")[0] in NETWORK_MODULES
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", default="api/market.db")
     out = Path(parser.parse_args().out)
     print(f"Downloading {', '.join(SYMBOLS)} for {START} to {END} (exclusive) into {out}")
+    blocked_possible = True  # incomplete data (the checks in verify) can mean Yahoo throttled us
     try:
         problems = build(out)
     except Exception as e:  # noqa: BLE001  (network blocked, throttled, bad response: report, do not crash)
-        print(f"\nDOWNLOAD FAILED: {type(e).__name__}: {e}", file=sys.stderr)
-        problems = ["the download itself failed (Yahoo may be blocking this machine)"]
+        blocked_possible = is_network_error(e)
+        what = f"{type(e).__name__}: {e}"
+        if blocked_possible:
+            problems = [f"download failed (Yahoo may be blocking this machine): {what}"]
+        else:
+            traceback.print_exc()
+            problems = [f"the build step itself failed: {what}"]
     if problems:
         print("\nThe demo database is NOT usable:", *problems, sep="\n  - ", file=sys.stderr)
-        print("Fallback: upload a snapshot of the database to blob storage.", file=sys.stderr)
+        if blocked_possible:
+            print("Fallback: upload a snapshot of the database to blob storage.", file=sys.stderr)
         if out.exists():
             out.chmod(stat.S_IWRITE | stat.S_IREAD)
             out.unlink()
