@@ -1,38 +1,71 @@
-"""Throwaway demo (not part of the v0 chunks): download a symbol and show what is stored.
+"""Manual demo, extended after every chunk so you can watch each piece work.
 
-Usage: .venv\\Scripts\\python scripts\\demo.py [SYMBOL] [START] [END]
+Usage: .venv/Scripts/python scripts/demo.py [SYMBOL] [START] [END]
 Run it twice to watch ingestion stay idempotent (second run adds 0 rows).
 """
 
 import sqlite3
 import sys
+from datetime import date
 
 sys.path.insert(0, "src")
 from engine.data.ingest import ingest
+from engine.data.quality import check_bars, load_bars
+from engine.events import MarketEvent, OrderEvent, Side
 
 symbol, start, end = (
     sys.argv[1:] + ["RELIANCE.NS", "2024-01-01", "2025-01-01"][len(sys.argv) - 1 :]
 )[:3]
 DB = "data/market.db"
 
+
+def title(text: str) -> None:
+    print(f"\n{'=' * 8} {text} {'=' * 8}")
+
+
+title("Chunk 1: events (immutable, validated)")
+bar = MarketEvent("DEMO", date(2024, 1, 1), 100, 105, 99, 102, 1000)
+print("valid bar:", bar)
+for label, make in [
+    ("high below low", lambda: MarketEvent("DEMO", date(2024, 1, 1), 100, 90, 99, 95, 10)),
+    ("order quantity 0", lambda: OrderEvent("DEMO", date(2024, 1, 1), Side.BUY, 0)),
+    ("changing a frozen bar", lambda: setattr(bar, "close", 1)),
+]:
+    try:
+        make()
+    except (ValueError, AttributeError) as e:
+        print(f"rejected  {label:<22} -> {type(e).__name__}: {e}")
+
+title("Chunk 2: ingestion (download + store, idempotent)")
 print(f"Downloading {symbol} {start} -> {end} ...")
-added = ingest(symbol, start, end, DB)
-print(f"New rows added this run: {added}")
-
+print(f"New rows added this run: {ingest(symbol, start, end, DB)}")
 with sqlite3.connect(DB) as conn:
-    rows = conn.execute(
-        "SELECT date, open, high, low, close, volume FROM bars WHERE symbol=? ORDER BY date",
-        (symbol,),
-    ).fetchall()
-
-print(f"Rows stored for {symbol}: {len(rows)}  ({rows[0][0]} to {rows[-1][0]})\n")
-print(f"{'date':<12}{'open':>9}{'high':>9}{'low':>9}{'close':>9}{'volume':>12}")
-for d, o, h, lo, c, v in rows[:5] + rows[-5:]:
-    print(f"{d:<12}{o:>9.2f}{h:>9.2f}{lo:>9.2f}{c:>9.2f}{v:>12,}")
-
-closes = [r[4] for r in rows]
+    df = load_bars(conn, symbol)
+print(f"Rows stored: {len(df)}  ({df['date'].min():%Y-%m-%d} to {df['date'].max():%Y-%m-%d})")
+print(f"\n{'date':<12}{'open':>9}{'high':>9}{'low':>9}{'close':>9}{'volume':>12}")
+for r in list(df.head(3).itertuples()) + list(df.tail(3).itertuples()):
+    print(
+        f"{r.date:%Y-%m-%d}  {r.open:>9.2f}{r.high:>9.2f}{r.low:>9.2f}{r.close:>9.2f}{r.volume:>12,}"
+    )
+closes = df["close"].tolist()
 lo, hi = min(closes), max(closes)
-print(f"\nClose range: {lo:.2f} to {hi:.2f}")
 step = max(1, len(closes) // 60)
-bars = "▁▂▃▄▅▆▇█"
-print("".join(bars[int((c - lo) / (hi - lo or 1) * 7)] for c in closes[::step]))
+blocks = "▁▂▃▄▅▆▇█"
+print(f"\nClose {lo:.2f} to {hi:.2f}")
+print("".join(blocks[int((c - lo) / (hi - lo or 1) * 7)] for c in closes[::step]))
+
+title("Chunk 3: quality checks on the stored data")
+issues = check_bars(df)
+print(f"{len(issues)} issue(s) found in real {symbol} data")
+for i in issues[:10]:
+    print(f"  [{i.severity}] {i.date} {i.kind}: {i.message}")
+
+print("\nNow the same checks on a copy with 5 deliberately broken rows (database untouched):")
+bad = df.head(30).copy()
+bad.loc[2, "close"] = -5  # negative price
+bad.loc[5, ["high", "low"]] = [90.0, 100.0]  # high below low
+bad.loc[8, "volume"] = -1  # negative volume
+bad.loc[11, "close"] = bad.loc[11, "high"] * 1.5  # close outside the day's range
+bad = bad.drop(range(14, 22))  # remove ~8 trading days -> a gap
+for i in check_bars(bad):
+    print(f"  [{i.severity}] {i.date} {i.kind}: {i.message}")

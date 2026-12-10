@@ -55,3 +55,30 @@ The fetcher is passed in as a parameter so tests run with no network.
 **How it is tested:** `tests/test_ingest.py` uses a fake fetcher and a temp database: rows are
 stored correctly, a second run adds nothing, overlapping runs add only new dates, existing rows
 are not overwritten, and NaN rows are dropped. No network is used.
+
+## Chunk 3 — Data quality checks (`src/engine/data/quality.py`)
+
+**What I built:** `check_bars()` scans a bars DataFrame and returns a list of `Issue`s
+(duplicates, non-positive prices, negative volume, high < low, open/close outside the day's range,
+long gaps, extreme one-day moves). `load_bars()` reads one symbol from SQLite.
+
+**Key concepts:** garbage in, garbage out; error vs warning severity; report-don't-repair;
+survivorship of bad data in backtests; corporate actions (splits) causing big moves.
+
+**Design decision and trade-off:** The checker only reports; it never edits data. Silent repair
+hides problems and changes results; auto-filling gaps invents prices. Errors mean "do not trade
+on this", warnings (gaps, big moves) mean "a human should look" because real splits, crashes and
+holidays can trigger them. Thresholds (5-day gap, 20% move) are parameters, not constants.
+Shortcut: no NSE holiday calendar, so a long exchange closure shows as a gap.
+
+**Likely interview questions:**
+- Why validate data before backtesting? One bad bar (zero price, duplicate) can create fake
+  profits or crash the run; a backtest trusts its data completely.
+- Why not just fix bad rows automatically? It hides data problems and makes results depend on
+  invisible assumptions; better to surface them and decide explicitly.
+- What data problems are specific to equities? Splits/bonuses (huge fake moves in unadjusted
+  prices), trading halts, holidays, circuit limits, delistings (survivorship bias).
+
+**How it is tested:** `tests/test_quality.py` uses tiny hand-made DataFrames: clean data gives no
+issues; each bad pattern is caught with the right kind; a normal weekend is not flagged as a gap
+but a 10-day hole is; a 25% jump is a warning, not an error.
