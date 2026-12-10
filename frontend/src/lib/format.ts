@@ -16,6 +16,16 @@ function clean(x: number, digits = 2): number {
   return Object.is(r, -0) ? 0 : r;
 }
 
+const rupeesCompact = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+  notation: "compact",
+  maximumFractionDigits: 2,
+});
+
+/** Short money for chart axes: 100800 -> "₹1.01L" (lakh), so the labels do not eat the plot. */
+export const moneyCompact = (x: number): string => rupeesCompact.format(clean(x));
+
 export const money = (x: number): string => rupees.format(clean(x));
 
 export const plainNumber = (x: number, digits = 2): string => clean(x, digits).toFixed(digits);

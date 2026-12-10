@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, createApi, type Api } from "./lib/api";
 import { DEFAULT_OOS, DEFAULT_REQUEST, joinSymbols, parseIntList, parseSymbols, settingsOf } from "./lib/form";
 import type { BacktestRequest, BacktestResponse, OutOfSampleResponse, SymbolInfo } from "./lib/types";
@@ -29,6 +29,12 @@ export function App({ api = defaultApi }: { api?: Api }) {
   const [oosResult, setOosResult] = useState<OutOfSampleResponse | null>(null);
   const [oosLoading, setOosLoading] = useState(false);
 
+  const main = useRef<HTMLElement>(null);
+  const showResults = () => {
+    // below 1024px the form sits above the results: bring them into view
+    if (window.matchMedia("(max-width: 1023px)").matches) main.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   const refreshStored = () => api.symbols().then(setStored).catch((e: unknown) => setNote(messageOf(e)));
   useEffect(() => {
     void refreshStored();
@@ -44,6 +50,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
     setError("");
     try {
       setResult(await api.backtest({ ...form, symbols }));
+      showResults();
     } catch (e) {
       setError(messageOf(e));
     } finally {
@@ -72,6 +79,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
           longs: parseIntList(oosForm.longs),
         }),
       );
+      showResults();
     } catch (e) {
       setError(messageOf(e));
     } finally {
@@ -111,7 +119,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
         onRun={() => void run()}
         onDownload={() => void download()}
       />
-      <main className="flex-1 space-y-6 p-6 lg:p-10">
+      <main ref={main} className="flex-1 space-y-6 p-6 lg:p-10">
         <nav className="flex gap-2" role="tablist" aria-label="Views">
           {(
             [

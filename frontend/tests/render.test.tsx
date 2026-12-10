@@ -9,7 +9,11 @@ import { RiskEventsPanel, WarningsPanel } from "../src/components/RiskPanels";
 import { Sidebar, type SidebarProps } from "../src/components/Sidebar";
 import { TradesTable } from "../src/components/TradesTable";
 import type { Api } from "../src/lib/api";
+import { GLOSSARY } from "../src/lib/glossary";
+import type { SymbolChart } from "../src/lib/types";
 import { DEFAULT_REQUEST } from "../src/lib/form";
+import { Info } from "../src/components/Info";
+import { PriceChart } from "../src/components/PriceChart";
 import { OutOfSamplePanel, type OosForm } from "../src/components/OutOfSamplePanel";
 import { OutOfSampleView } from "../src/components/OutOfSampleView";
 import { oosSample, sample } from "./fixtures";
@@ -261,8 +265,103 @@ describe("slippage controls and card", () => {
     const flat = render(<MetricCards data={sample} />);
     expect(flat).toContain("Slippage paid");
     expect(flat).toContain("₹131.17");
-    expect(flat).toContain("Flat 0.05%; already inside the fill prices");
+    expect(flat).toContain("flat 0.05%; already inside the fill prices");
     const vol = { ...sample, config: { ...sample.config, slippage: "vol" as const, slippage_k: 0.1 } };
-    expect(render(<MetricCards data={vol} />)).toContain("Volatility model, k = 0.1");
+    expect(render(<MetricCards data={vol} />)).toContain("volatility model, k = 0.1");
+  });
+});
+
+describe("panel polish", () => {
+  it("lays the six metric cards out as 1, 2 and 3 columns and keeps slippage out of the grid", () => {
+    const html = render(<MetricCards data={sample} />);
+    expect(html).toContain("grid-cols-1");
+    expect(html).toContain("sm:grid-cols-2");
+    expect(html).toContain("xl:grid-cols-3");
+    expect((html.match(/<div class="card">/g) ?? []).length).toBe(6); // no seventh card sitting alone
+    expect(html).toMatch(/<p class="[^"]*text-xs[^"]*" aria-label="Slippage paid">/); // a small line instead
+  });
+
+  it("puts big numbers in Inter, not in the serif heading font", () => {
+    // the body sets tabular figures for every number (tested in format.test.ts); the few big standalone values use
+    // proportional figures, because tabular ones leave a wide gap after a minus sign ("- 2.65%")
+    const html = render(<MetricCards data={sample} />);
+    expect(html).toContain("proportional-nums");
+    expect(html).not.toContain("font-serif");
+  });
+
+  it("never lets a table cell wrap its number: the card scrolls sideways instead", () => {
+    for (const html of [
+      render(<TradesTable trades={sample.trades} fileName="t.csv" />),
+      render(<PerSymbolTable rows={sample.per_symbol} />),
+      render(<OutOfSampleView data={oosSample} />),
+    ]) {
+      const cells = html.match(/<td class="[^"]*"/g) ?? [];
+      expect(cells.length).toBeGreaterThan(5);
+      expect(cells.every((c) => c.includes("whitespace-nowrap"))).toBe(true);
+    }
+  });
+
+  it("keeps the Reset zoom button and the marker count on one line each, wrapping the header instead", () => {
+    const html = render(<PriceChart symbol="A" chart={sample.chart.symbols["A"] as SymbolChart} />);
+    expect(html).toMatch(/<button[^>]*whitespace-nowrap[^>]*>Reset zoom/);
+    expect(html).toMatch(/<span class="whitespace-nowrap[^"]*">2 trade marker\(s\)/);
+    expect(html).toContain("flex-wrap");
+  });
+
+  it("explains Sharpe, max drawdown and exposure on the cards in one line each", () => {
+    const html = render(<MetricCards data={sample} />);
+    expect((html.match(/role="tooltip"/g) ?? []).length).toBe(3);
+    for (const key of ["sharpe", "maxDrawdown", "exposure"] as const) expect(html).toContain(GLOSSARY[key]);
+  });
+
+  it("explains R on the trades table and exposure on the per-symbol table", () => {
+    expect(render(<TradesTable trades={sample.trades} fileName="t.csv" />)).toContain(GLOSSARY.rMultiple);
+    expect(render(<PerSymbolTable rows={sample.per_symbol} />)).toContain(GLOSSARY.exposure);
+  });
+
+  it("explains the same terms in the out-of-sample cards", () => {
+    const html = render(<OutOfSampleView data={oosSample} />);
+    expect((html.match(/role="tooltip"/g) ?? []).length).toBe(6); // three terms in each of the two cards
+  });
+
+  it("builds a tooltip that works by hover, keyboard focus and tap, and can open to the left near an edge", () => {
+    const html = render(<Info term="rMultiple" align="right" />);
+    expect(html).toContain(`aria-label="${GLOSSARY.rMultiple}"`);
+    expect(html).toContain("tabindex=\"0\"");
+    expect(html).toContain("group-hover:block");
+    expect(html).toContain("group-focus-within:block");
+    expect(html).toContain("right-0");
+    expect(render(<Info term="sharpe" />)).toContain("left-0");
+  });
+
+  it("gives each candle chart a Reset zoom button and a size that comes from CSS, not fixed pixels", () => {
+    const html = render(<PriceChart symbol="A" chart={sample.chart.symbols["A"] as SymbolChart} />);
+    expect(html).toContain("Reset zoom");
+    expect(html).toContain("h-64");
+    expect(html).toContain("sm:h-80");
+    expect(html).not.toContain("height:320");
+  });
+});
+
+describe("tooltip placement", () => {
+  it("anchors card tooltips to the whole card so they cannot overflow it", () => {
+    const html = render(<Info term="sharpe" anchor="card" />);
+    expect(html).toContain("inset-x-4");
+    expect(html).not.toContain("relative"); // the surrounding .card is the positioned ancestor
+    const iconBubble = render(<Info term="sharpe" />);
+    expect(iconBubble).toContain("relative");
+    expect(iconBubble).toContain("max-w-[calc(100vw-3rem)]"); // never wider than the screen
+  });
+
+  it("uses card-anchored tooltips on the metric cards and the table headers", () => {
+    expect(render(<MetricCards data={sample} />).match(/inset-x-4/g)?.length).toBe(3);
+    expect(render(<TradesTable trades={sample.trades} fileName="t.csv" />)).toContain("inset-x-4");
+    expect(render(<PerSymbolTable rows={sample.per_symbol} />)).toContain("inset-x-4");
+  });
+
+  it("keeps a table scrolling sideways inside its card, not the card itself, so tooltips are never clipped", () => {
+    const html = render(<PerSymbolTable rows={sample.per_symbol} />);
+    expect(html).toMatch(/<section class="card" aria-label="Per symbol">/);
+    expect(html).toContain("overflow-x-auto");
   });
 });

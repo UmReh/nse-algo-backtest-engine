@@ -1,10 +1,13 @@
 import { money, percent, plainNumber, shortDate, signedPercent } from "../lib/format";
+import type { GlossaryKey } from "../lib/glossary";
 import type { Metrics, OutOfSampleResponse, Period } from "../lib/types";
+import { Info } from "./Info";
 
 const pct = (x: number | null, digits = 0) => (x === null ? "n/a" : percent(x, digits));
 
 function PeriodCard({ title, period, tone }: { title: string; period: Period; tone: "in" | "out" }) {
   const m: Metrics = period.metrics;
+  const terms: Record<string, GlossaryKey> = { Sharpe: "sharpe", "Max drawdown": "maxDrawdown", Exposure: "exposure" };
   const rows: [string, string][] = [
     ["Final equity", money(m.final_equity)],
     ["Total return", signedPercent(m.total_return)],
@@ -24,7 +27,10 @@ function PeriodCard({ title, period, tone }: { title: string; period: Period; to
       <dl className="space-y-1.5 text-sm">
         {rows.map(([k, v]) => (
           <div key={k} className="flex justify-between gap-4">
-            <dt className="text-ink-500">{k}</dt>
+            <dt className="text-ink-500">
+              {k}
+              {terms[k] ? <Info term={terms[k]} /> : null}
+            </dt>
             <dd className="font-medium text-ink-900">{v}</dd>
           </div>
         ))}
@@ -76,7 +82,7 @@ export function OutOfSampleView({ data }: { data: OutOfSampleResponse }) {
           <thead className="text-xs uppercase tracking-wide text-ink-500">
             <tr>
               {["Rank", "Short / long", "Closed trades", "Return", "Sharpe", "Max drawdown", "Buy and hold"].map((h) => (
-                <th key={h} className="px-2 py-2 font-medium">{h}</th>
+                <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>
               ))}
             </tr>
           </thead>
@@ -85,16 +91,16 @@ export function OutOfSampleView({ data }: { data: OutOfSampleResponse }) {
               const chosen = g.short === data.best.short && g.long === data.best.long;
               return (
                 <tr key={`${g.short}-${g.long}`} className={`border-t border-ivory-200 ${chosen ? "bg-forest-50 font-medium" : ""}`}>
-                  <td className="px-2 py-2">{i + 1}</td>
-                  <td className="px-2 py-2">
+                  <td className="whitespace-nowrap px-2 py-2">{i + 1}</td>
+                  <td className="whitespace-nowrap px-2 py-2">
                     {g.short} / {g.long}
                     {chosen ? <span className="ml-2 rounded-full bg-forest-700 px-2 py-0.5 text-xs text-ivory-50">chosen</span> : null}
                   </td>
-                  <td className="px-2 py-2">{g.metrics.num_trades}</td>
-                  <td className="px-2 py-2">{signedPercent(g.metrics.total_return)}</td>
-                  <td className="px-2 py-2">{plainNumber(g.metrics.sharpe)}</td>
-                  <td className="px-2 py-2">{percent(g.metrics.max_drawdown)}</td>
-                  <td className="px-2 py-2">{signedPercent(g.buy_and_hold)}</td>
+                  <td className="whitespace-nowrap px-2 py-2">{g.metrics.num_trades}</td>
+                  <td className="whitespace-nowrap px-2 py-2">{signedPercent(g.metrics.total_return)}</td>
+                  <td className="whitespace-nowrap px-2 py-2">{plainNumber(g.metrics.sharpe)}</td>
+                  <td className="whitespace-nowrap px-2 py-2">{percent(g.metrics.max_drawdown)}</td>
+                  <td className="whitespace-nowrap px-2 py-2">{signedPercent(g.buy_and_hold)}</td>
                 </tr>
               );
             })}

@@ -1101,3 +1101,18 @@ bar), total about 38.86; vol costs more and lowers the result with the same trad
 the report line names the model, validation, API and CLI print the same slippage and final equity, defaults, 400s, and the out-of-sample endpoint accepts it. Vitest (+3): both models offered, `k` only for the volatility
 model, the card with its model text, defaults equal to the API's. Mutation checks: vol ignoring volatility (8 tests), no floor, stops not paying it, a look-ahead version, a permanently shown k field, a card that always says
 flat, a select left disabled: all caught.
+
+## Panel polish (no engine changes)
+
+**What I built:** UI fixes only. The candle chart fits all candles on load and for every run, with a "Reset zoom" button; the six metric cards sit in a 1/2/3 column grid, with slippage as a small line underneath; no monospace anywhere; one-line tooltips on Sharpe, max drawdown, exposure and R.
+
+**Key concepts:** responsive layout (CSS decides the size, not fixed pixels); tabular vs proportional figures; accessible tooltips (hover, keyboard focus, tap); fitting a chart's time scale.
+
+**Design decision and trade-off:** the chart's size comes from the container, so it always fills its card, and `fitContent()` runs again after the first layout so a late scrollbar cannot leave it half-fitted. Tabular figures are set once on the body so table columns line up; the few big standalone values use proportional figures, since tabular ones leave a gap after a minus sign. Tooltips are anchored to the whole card so they cannot poke out of a narrow card. The alternative, a tooltip library, was not worth a new dependency. I checked the result with headless-browser screenshots at 1440 and 390 px (1 and 4 symbols), which found a wrapping Reset zoom button, numbers wrapping inside tables, wide axis labels and clipped tooltips.
+
+**Likely interview questions:**
+- Why tabular figures? Every digit has the same width, so numbers in a column line up and do not jitter when values change.
+- Why not a fixed chart height in pixels? On a phone it overflows or wastes space; letting CSS size the container and the chart follow it works at every width.
+- What is Sharpe, in one line? Return per unit of day-to-day volatility, annualised.
+
+**How it is tested:** Vitest renders the components to HTML and checks the grid classes, six cards with no seventh, the four tooltips with text from one glossary, Reset zoom, no-wrap table cells, and a source scan that fails on any monospace font. The Python suite and the RELIANCE regression (97,350.46) are unchanged.

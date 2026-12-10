@@ -1,14 +1,16 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   CSV_COLUMNS,
   money,
+  moneyCompact,
   percent,
   plainNumber,
   shortDate,
   signedPercent,
   tradesToCsv,
 } from "../src/lib/format";
+import { GLOSSARY } from "../src/lib/glossary";
 import { DEFAULT_OOS, DEFAULT_REQUEST, joinSymbols, parseIntList, parseSymbols, settingsOf } from "../src/lib/form";
 import type { Trade } from "../src/lib/types";
 
@@ -28,6 +30,15 @@ describe("number and date formatting", () => {
     expect(money(100000)).toBe("₹1,00,000.00");
     expect(money(1234.5)).toBe("₹1,234.50");
     expect(money(-1234.5)).toBe("-₹1,234.50");
+  });
+
+  it("shortens money for chart axes so the labels do not eat the plot", () => {
+    expect(moneyCompact(100800)).toBe("₹1.01L");
+    expect(moneyCompact(99900)).toBe("₹99.9K");
+    expect(moneyCompact(94000)).toBe("₹94K");
+    expect(moneyCompact(12500000)).toBe("₹1.25Cr");
+    expect(moneyCompact(-1500)).toBe("-₹1.5K");
+    expect(moneyCompact(-0.001)).toBe("₹0");
   });
 
   it("never shows negative zero", () => {
@@ -130,5 +141,36 @@ describe("out-of-sample form helpers", () => {
     expect(DEFAULT_OOS.shorts).toEqual(list("shorts"));
     expect(DEFAULT_OOS.longs).toEqual(list("longs"));
     expect(DEFAULT_OOS.train_end <= DEFAULT_OOS.test_start).toBe(true);
+  });
+});
+
+describe("typography and glossary", () => {
+  it("uses no monospace font anywhere in the interface source", () => {
+    const root = new URL("../", import.meta.url);
+    const files = readdirSync(new URL("src/", root), { recursive: true }).filter(
+      (f) => /\.(tsx?|css)$/.test(f) && !f.endsWith("generated.css"),
+    );
+    expect(files.length).toBeGreaterThan(10);
+    const offenders = files.filter((f) => /font-mono|monospace|ui-monospace/.test(readFileSync(new URL(`src/${f}`, root), "utf-8")));
+    expect(offenders).toEqual([]);
+    for (const extra of ["tailwind.config.js", "index.html"]) {
+      expect(readFileSync(new URL(extra, root), "utf-8")).not.toMatch(/monospace/);
+    }
+  });
+
+  it("sets tabular figures once on the body and keeps headings in the serif font", () => {
+    const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf-8");
+    expect(css).toMatch(/body \{[^}]*tabular-nums/);
+    expect(css).toMatch(/h1, h2, h3 \{[^}]*font-serif/);
+  });
+
+  it("has a one-sentence explanation for each of the four terms", () => {
+    expect(Object.keys(GLOSSARY).sort()).toEqual(["exposure", "maxDrawdown", "rMultiple", "sharpe"]);
+    for (const text of Object.values(GLOSSARY)) {
+      expect(text.length).toBeGreaterThan(20);
+      expect(text.length).toBeLessThan(170);
+      expect(text).not.toContain("\n");
+      expect(text.endsWith(".")).toBe(true);
+    }
   });
 });

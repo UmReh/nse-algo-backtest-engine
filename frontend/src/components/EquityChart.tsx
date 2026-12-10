@@ -1,5 +1,5 @@
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { money, shortDate } from "../lib/format";
+import { money, moneyCompact, shortDate } from "../lib/format";
 import type { DatedValue } from "../lib/types";
 
 export function EquityChart({ points }: { points: DatedValue[] }) {
@@ -11,7 +11,7 @@ export function EquityChart({ points }: { points: DatedValue[] }) {
           <LineChart data={points} margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
             <CartesianGrid stroke="#e2d8bf" strokeDasharray="3 3" />
             <XAxis dataKey="date" tickFormatter={shortDate} minTickGap={48} stroke="#5b6760" fontSize={12} />
-            <YAxis domain={["auto", "auto"]} tickFormatter={(v: number) => money(v)} width={96} stroke="#5b6760" fontSize={12} />
+            <YAxis domain={["auto", "auto"]} tickFormatter={(v: number) => moneyCompact(v)} width={64} stroke="#5b6760" fontSize={12} />
             <Tooltip
               formatter={(v) => [money(Number(v)), "Equity"]}
               labelFormatter={(label) => shortDate(String(label))}

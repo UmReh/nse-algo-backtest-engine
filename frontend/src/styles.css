@@ -3,13 +3,13 @@
 @tailwind utilities;
 
 body {
-  @apply bg-ivory-100 font-sans text-ink-900 antialiased;
+  @apply bg-ivory-100 font-sans tabular-nums text-ink-900 antialiased;
 }
 h1, h2, h3 {
   @apply font-serif text-forest-900;
 }
 .card {
-  @apply rounded-card bg-ivory-50 p-5 shadow-card ring-1 ring-ivory-300/60;
+  @apply relative rounded-card bg-ivory-50 p-5 shadow-card ring-1 ring-ivory-300/60;
 }
 .field-label {
   @apply mb-1 block text-xs font-medium uppercase tracking-wide text-ink-500;

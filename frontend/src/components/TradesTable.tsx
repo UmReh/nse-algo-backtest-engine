@@ -1,5 +1,6 @@
 import { money, plainNumber, shortDate, tradesToCsv } from "../lib/format";
 import type { Trade } from "../lib/types";
+import { Info } from "./Info";
 
 export function downloadCsv(trades: Trade[], name: string): void {
   const url = URL.createObjectURL(new Blob([tradesToCsv(trades)], { type: "text/csv" }));
@@ -28,27 +29,30 @@ export function TradesTable({ trades, fileName }: { trades: Trade[]; fileName: s
           <thead className="sticky top-0 bg-ivory-50 text-xs uppercase tracking-wide text-ink-500">
             <tr>
               {["Symbol", "Entry", "Exit", "Qty", "In", "Out", "Reason", "Bars", "Net P&L", "R"].map((h) => (
-                <th key={h} className="px-2 py-2 font-medium">{h}</th>
+                <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">
+                  {h}
+                  {h === "R" ? <Info term="rMultiple" anchor="card" /> : null}
+                </th>
               ))}
             </tr>
           </thead>
           <tbody>
             {trades.map((t) => (
               <tr key={`${t.symbol}-${t.entry_date}`} className="border-t border-ivory-200">
-                <td className="px-2 py-2 font-medium text-forest-900">{t.symbol}</td>
-                <td className="px-2 py-2">{shortDate(t.entry_date)}</td>
-                <td className="px-2 py-2">{t.exit_date ? shortDate(t.exit_date) : "open"}</td>
-                <td className="px-2 py-2">{t.quantity}</td>
-                <td className="px-2 py-2">{plainNumber(t.entry_price)}</td>
-                <td className="px-2 py-2">{t.exit_price === null ? "" : plainNumber(t.exit_price)}</td>
-                <td className="px-2 py-2">{t.exit_reason}</td>
-                <td className="px-2 py-2">{t.holding_days}</td>
+                <td className="whitespace-nowrap px-2 py-2 font-medium text-forest-900">{t.symbol}</td>
+                <td className="whitespace-nowrap px-2 py-2">{shortDate(t.entry_date)}</td>
+                <td className="whitespace-nowrap px-2 py-2">{t.exit_date ? shortDate(t.exit_date) : "open"}</td>
+                <td className="whitespace-nowrap px-2 py-2">{t.quantity}</td>
+                <td className="whitespace-nowrap px-2 py-2">{plainNumber(t.entry_price)}</td>
+                <td className="whitespace-nowrap px-2 py-2">{t.exit_price === null ? "" : plainNumber(t.exit_price)}</td>
+                <td className="whitespace-nowrap px-2 py-2">{t.exit_reason}</td>
+                <td className="whitespace-nowrap px-2 py-2">{t.holding_days}</td>
                 {t.net_pnl === null ? (
-                  <td className="px-2 py-2 text-ink-500">{t.unrealised_pnl === null ? "" : `${money(t.unrealised_pnl)} unrealised`}</td>
+                  <td className="whitespace-nowrap px-2 py-2 text-ink-500">{t.unrealised_pnl === null ? "" : `${money(t.unrealised_pnl)} unrealised`}</td>
                 ) : (
-                  <td className={`px-2 py-2 ${t.net_pnl < 0 ? "text-loss" : "text-gain"}`}>{money(t.net_pnl)}</td>
+                  <td className={`whitespace-nowrap px-2 py-2 ${t.net_pnl < 0 ? "text-loss" : "text-gain"}`}>{money(t.net_pnl)}</td>
                 )}
-                <td className="px-2 py-2">{t.r_multiple === null ? "" : plainNumber(t.r_multiple)}</td>
+                <td className="whitespace-nowrap px-2 py-2">{t.r_multiple === null ? "" : plainNumber(t.r_multiple)}</td>
               </tr>
             ))}
           </tbody>
