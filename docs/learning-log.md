@@ -82,3 +82,32 @@ Shortcut: no NSE holiday calendar, so a long exchange closure shows as a gap.
 **How it is tested:** `tests/test_quality.py` uses tiny hand-made DataFrames: clean data gives no
 issues; each bad pattern is caught with the right kind; a normal weekend is not flagged as a gap
 but a 10-day hole is; a 25% jump is a warning, not an error.
+
+## Chunk 4 — Data feed (`src/engine/data/feed.py`)
+
+**What I built:** `DataFeed` replays one symbol's bars oldest-first, one `MarketEvent` per
+`next_bar()` call, then returns `None`. It refuses data that has error-level quality issues.
+
+**Key concepts:** look-ahead bias, encapsulation as a correctness tool, replay-style simulation
+(same interface later works for live/paper data), fail-fast on bad data.
+
+**Design decision and trade-off:** Look-ahead is prevented structurally, not by discipline: the
+future bars sit in a private list and the only public methods are `has_next` and `next_bar`, so a
+strategy cannot peek even by accident. Alternative: hand the strategy the whole DataFrame and ask
+it to only use rows up to today; that is one off-by-one bug away from fake profits. The feed also
+raises on error-level issues instead of logging them, so one bad row stops the run rather than
+silently skewing results. Limitation: one symbol, daily bars (multi-symbol is v1).
+
+**Likely interview questions:**
+- What is look-ahead bias and how does your engine prevent it? Using information not available at
+  decision time (e.g. today's close to decide today's trade). The feed only emits the current bar,
+  and the broker fills at the *next* bar's open; a test locks the feed's public surface.
+- Why an event-by-event feed rather than vectorised pandas? Same code path can run live later, and
+  it is much harder to leak future data; vectorised is faster but easier to get wrong.
+- Why does the feed validate data? A backtest trusts its inputs completely; refusing bad data at
+  the door is cheaper than debugging odd P&L later.
+
+**How it is tested:** `tests/test_feed.py`: output order is by date even when input is shuffled;
+the feed's public attributes are exactly {symbol, has_next, next_bar} (the no-look-ahead test);
+`None` after the last bar, repeatedly; error-level bad data raises; warnings are allowed; empty
+data is a finished feed.

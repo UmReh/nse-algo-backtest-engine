@@ -9,6 +9,7 @@ import sys
 from datetime import date
 
 sys.path.insert(0, "src")
+from engine.data.feed import DataFeed
 from engine.data.ingest import ingest
 from engine.data.quality import check_bars, load_bars
 from engine.events import MarketEvent, OrderEvent, Side
@@ -69,3 +70,21 @@ bad.loc[11, "close"] = bad.loc[11, "high"] * 1.5  # close outside the day's rang
 bad = bad.drop(range(14, 22))  # remove ~8 trading days -> a gap
 for i in check_bars(bad):
     print(f"  [{i.severity}] {i.date} {i.kind}: {i.message}")
+
+title("Chunk 4: feed replays bars one at a time (no future data)")
+feed = DataFeed(symbol, df.sample(frac=1, random_state=1))  # shuffled on purpose
+print("feed was given SHUFFLED rows; it must still emit oldest first.")
+print("public surface:", sorted(n for n in dir(feed) if not n.startswith("_")))
+for _ in range(4):
+    b = feed.next_bar()
+    print(
+        f"  emitted {b.date}  close={b.close:>8.2f}   (the feed has revealed nothing after this date)"
+    )
+rest = 0
+while feed.next_bar() is not None:
+    rest += 1
+print(f"drained {rest} more bars; next_bar() now returns {feed.next_bar()}")
+try:
+    DataFeed(symbol, bad)
+except ValueError as e:
+    print(f"corrupted data refused -> ValueError: {e}")
