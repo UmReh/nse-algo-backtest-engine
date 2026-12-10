@@ -57,6 +57,33 @@ Inputs use percent with a `_pct` suffix (`max_position_pct`, `max_invested_pct`,
 message, an unknown symbol on the data-quality route is 404, and a failed download is 502. Example:
 `curl -X POST localhost:8000/api/backtest -H "content-type: application/json" -d '{"symbols":["RELIANCE.NS"],"start":"2024-01-01","end":"2025-01-01"}'`
 
+## Browser panel (React)
+
+A small panel in `frontend/` (Vite, React, TypeScript, Tailwind, Recharts) lets you set everything in a form and see the results.
+It does no calculations: it sends your settings to the API and displays what the engine returns (numbers are only formatted).
+Start the backend and the frontend together, in two terminals:
+
+```
+# terminal 1, from the project root
+.venv/Scripts/python -m uvicorn api.main:app --reload
+
+# terminal 2
+cd frontend
+npm install          # first time only
+npm run dev          # builds the CSS once, then starts the panel at http://localhost:5173
+```
+Open http://localhost:5173. The dev server forwards `/api` to the backend on port 8000, so there is nothing else to configure.
+Symbols that are already stored appear as chips; "Download data" fetches missing ones (the backtest itself uses stored data unless you
+untick "Use stored data only"). If the API is not running the panel says how to start it.
+
+Other commands (in `frontend/`): `npm test` (Vitest: API client, formatting, CSV, components rendered to HTML), `npm run typecheck`,
+`npm run build`, and `npm run css:watch` in a third terminal if you change Tailwind classes while the dev server runs.
+
+Honest notes: the panel needs internet only for the Inter and Newsreader web fonts (it falls back to system fonts). The React
+components are compiled by Vite but not type-checked, because `@types/react` is not one of the approved packages; the typed library
+files (types, API client, formatting) are checked by `npm run typecheck`. The slippage control is a placeholder until the slippage
+chunk.
+
 ## Multiple symbols
 
 Pass several symbols to `run_backtest.py`: every symbol is ingested, data-quality warnings are shown per symbol, and the

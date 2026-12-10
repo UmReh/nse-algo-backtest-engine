@@ -314,3 +314,11 @@ def test_new_limit_options_are_validated(db2, tmp_path, capsys):
     assert "--max-positions" in capsys.readouterr().err
     assert run2(db2, tmp_path, "--max-invested", "150") == 1
     assert "--max-invested" in capsys.readouterr().err
+
+
+def test_risk_pct_option_is_validated_and_shown(db, tmp_path, capsys):
+    assert run(db, tmp_path, "--sizing", "risk", "--risk-pct", "0.5") == 0
+    assert "0.5% of equity at risk per trade" in capsys.readouterr().out
+    for bad in ("0", "101", "-1"):
+        assert run(db, tmp_path, "--risk-pct", bad) == 1
+        assert "--risk-pct" in capsys.readouterr().err

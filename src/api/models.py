@@ -39,6 +39,9 @@ class BacktestRequest(SymbolsMixin):
     cash: float = Field(100_000.0, gt=0)
     sizing: Literal["fixed", "risk"] = "risk"
     stops: bool = True
+    risk_per_trade_pct: float = Field(
+        2.0, gt=0, le=100, description="equity risked per trade (risk sizing)"
+    )
     max_position_pct: float = Field(20.0, gt=0, le=100, description="one symbol's cap, % of equity")
     max_positions: int = Field(3, ge=0, description="open positions at once; 0 = off")
     max_invested_pct: float = Field(

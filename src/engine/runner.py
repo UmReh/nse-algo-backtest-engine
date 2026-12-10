@@ -32,6 +32,7 @@ class RunConfig:
     long: int = 30
     cash: float = 100_000.0
     sizing: str = "risk"
+    risk_per_trade: float = 0.02  # share of equity risked per trade (risk sizing)
     use_stops: bool = True
     max_position: float = 0.20  # per-symbol cap, fraction of equity
     daily_loss_limit: float | None = 0.03  # fraction; None = off
@@ -105,6 +106,7 @@ def run_config(config: RunConfig) -> RunOutput:
             risk=risk,
             sizing=config.sizing,
             use_stops=config.use_stops,
+            risk_per_trade=config.risk_per_trade,
         )
         trades = build_trades(
             result, {s: float(df["close"].iloc[-1]) for s, df in bars.items()}, config.cash

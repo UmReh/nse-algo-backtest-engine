@@ -174,17 +174,19 @@ def run_portfolio(
     sizing: str = "fixed",
     use_stops: bool = True,
     buy_priority: Callable[[BuyCandidate], tuple] = lowest_volatility_first,
+    risk_per_trade: float = 0.02,
 ) -> BacktestResult:
     """Replay several symbols on one shared cash balance. Raises on bad data or no bars.
 
     `strategy_factory(symbol)` is called once per symbol, because strategies keep per-symbol memory.
     Stops exist only for risk-sized buys (fixed sizing orders carry none); `use_stops=False`
     drops the planned stop from every order so the same sizing can be compared without stops.
-    `buy_priority` is the sort key that ranks a date's buys (see ranking.py)."""
+    `buy_priority` is the sort key that ranks a date's buys (see ranking.py). `risk_per_trade` is the share
+    of equity risked per trade by risk sizing (0.02 = 2%)."""
     feed = MultiFeed(bars_by_symbol)  # refuses error-level bad data, naming the symbol
     risk = RiskManager() if risk is None else risk
     broker = SimBroker() if broker is None else broker
-    portfolio = Portfolio(initial_cash, position_fraction, sizing)
+    portfolio = Portfolio(initial_cash, position_fraction, sizing, risk_per_trade)
     strategies: dict[str, Strategy] = {}
     atrs: dict[str, ATR] = {}
     fills: list[FillEvent] = []
@@ -274,9 +276,10 @@ def run_backtest(
     position_fraction: float = 0.10,
     sizing: str = "fixed",
     use_stops: bool = True,
+    risk_per_trade: float = 0.02,
 ) -> BacktestResult:
     """Single-symbol shortcut over `run_portfolio` (same loop, same results)."""
     return run_portfolio(
         {symbol: bars}, lambda _symbol: strategy, initial_cash, risk, broker, position_fraction,
-        sizing, use_stops,
+        sizing, use_stops, risk_per_trade=risk_per_trade,
     )  # fmt: skip

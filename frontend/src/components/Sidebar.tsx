@@ -1,0 +1,136 @@
+import { joinSymbols, parseSymbols } from "../lib/form";
+import type { BacktestRequest, SymbolInfo } from "../lib/types";
+import { Field, Group, NumberField, Toggle } from "./Fields";
+
+export interface SidebarProps {
+  form: BacktestRequest;
+  symbolText: string;
+  stored: SymbolInfo[];
+  loading: boolean;
+  downloading: boolean;
+  onForm: (patch: Partial<BacktestRequest>) => void;
+  onSymbolText: (text: string) => void;
+  onRun: () => void;
+  onDownload: () => void;
+}
+
+export function Sidebar(p: SidebarProps) {
+  const chosen = new Set(parseSymbols(p.symbolText));
+  const toggleSymbol = (symbol: string) => {
+    const next = chosen.has(symbol)
+      ? parseSymbols(p.symbolText).filter((s) => s !== symbol)
+      : [...parseSymbols(p.symbolText), symbol];
+    p.onSymbolText(joinSymbols(next));
+  };
+  return (
+    <aside className="border-ivory-300 bg-ivory-50 p-6 lg:sticky lg:top-0 lg:h-screen lg:w-[22rem] lg:shrink-0 lg:overflow-y-auto lg:border-r">
+      <h1 className="text-3xl font-medium">Algo engine</h1>
+      <p className="mb-5 text-sm text-ink-500">Backtest a moving-average strategy on stored NSE data.</p>
+      <form
+        className="space-y-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          p.onRun();
+        }}
+      >
+        <Group title="Data">
+          <Field label="Symbols" hint="Separate with commas or spaces.">
+            <textarea
+              className="field-input"
+              rows={2}
+              value={p.symbolText}
+              onChange={(e) => p.onSymbolText(e.target.value)}
+            />
+          </Field>
+          {p.stored.length > 0 ? (
+            <div className="flex flex-wrap gap-2" aria-label="Stored symbols">
+              {p.stored.map((s) => (
+                <button
+                  type="button"
+                  key={s.symbol}
+                  onClick={() => toggleSymbol(s.symbol)}
+                  title={`${s.rows} bars, ${s.first_date} to ${s.last_date}`}
+                  className={`rounded-full px-3 py-1 text-xs ring-1 ${
+                    chosen.has(s.symbol)
+                      ? "bg-forest-700 text-ivory-50 ring-forest-700"
+                      : "bg-white text-ink-700 ring-ivory-300 hover:bg-ivory-100"
+                  }`}
+                >
+                  {s.symbol}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Start">
+              <input className="field-input" type="date" value={p.form.start} onChange={(e) => p.onForm({ start: e.target.value })} />
+            </Field>
+            <Field label="End (exclusive)">
+              <input className="field-input" type="date" value={p.form.end} onChange={(e) => p.onForm({ end: e.target.value })} />
+            </Field>
+          </div>
+          <Toggle
+            label="Use stored data only"
+            hint="Untick to download missing data before the run."
+            checked={p.form.offline}
+            onChange={(offline) => p.onForm({ offline })}
+          />
+          <button
+            type="button"
+            onClick={p.onDownload}
+            disabled={p.downloading}
+            className="w-full rounded-xl border border-forest-600 px-3 py-2 text-sm font-medium text-forest-700 hover:bg-forest-50 disabled:opacity-60"
+          >
+            {p.downloading ? "Downloading…" : "Download data for these symbols"}
+          </button>
+        </Group>
+
+        <Group title="Strategy">
+          <div className="grid grid-cols-2 gap-3">
+            <NumberField label="Short window" value={p.form.short} min={1} step={1} onChange={(short) => p.onForm({ short })} />
+            <NumberField label="Long window" value={p.form.long} min={2} step={1} onChange={(long) => p.onForm({ long })} />
+          </div>
+        </Group>
+
+        <Group title="Sizing and risk">
+          <Field label="Sizing">
+            <select className="field-input" value={p.form.sizing} onChange={(e) => p.onForm({ sizing: e.target.value as BacktestRequest["sizing"] })}>
+              <option value="risk">Risk-based (stop = 2 × ATR)</option>
+              <option value="fixed">Fixed 10% of equity</option>
+            </select>
+          </Field>
+          <NumberField label="Risk per trade (%)" value={p.form.risk_per_trade_pct} onChange={(risk_per_trade_pct) => p.onForm({ risk_per_trade_pct })} hint="Risk-based sizing only." />
+          <Toggle label="Stop-loss exits" hint="Risk-based sizing only." checked={p.form.stops} onChange={(stops) => p.onForm({ stops })} />
+          <NumberField label="Max position per symbol (%)" value={p.form.max_position_pct} onChange={(max_position_pct) => p.onForm({ max_position_pct })} />
+          <NumberField label="Starting cash (₹)" value={p.form.cash} onChange={(cash) => p.onForm({ cash })} />
+        </Group>
+
+        <Group title="Portfolio limits">
+          <div className="grid grid-cols-2 gap-3">
+            <NumberField label="Max open positions" value={p.form.max_positions} step={1} min={0} onChange={(max_positions) => p.onForm({ max_positions })} hint="0 = off" />
+            <NumberField label="Max invested (%)" value={p.form.max_invested_pct} onChange={(max_invested_pct) => p.onForm({ max_invested_pct })} hint="0 = off" />
+            <NumberField label="Daily loss limit (%)" value={p.form.daily_loss_limit_pct} onChange={(daily_loss_limit_pct) => p.onForm({ daily_loss_limit_pct })} hint="0 = off" />
+            <NumberField label="Kill switch (%)" value={p.form.kill_switch_pct} onChange={(kill_switch_pct) => p.onForm({ kill_switch_pct })} hint="Drawdown from peak" />
+          </div>
+        </Group>
+
+        <Group title="Costs">
+          <Field label="Slippage" hint="The volatility-based model arrives in a later chunk.">
+            <select className="field-input" disabled value="flat">
+              <option value="flat">Flat 0.05%</option>
+            </select>
+          </Field>
+        </Group>
+
+        <button
+          type="submit"
+          disabled={p.loading}
+          aria-busy={p.loading}
+          className="w-full rounded-xl bg-forest-800 px-4 py-3 text-sm font-semibold text-ivory-50 shadow-card hover:bg-forest-700 disabled:cursor-wait disabled:opacity-70"
+        >
+          {p.loading ? "Running…" : "Run backtest"}
+        </button>
+      </form>
+    </aside>
+  );
+}

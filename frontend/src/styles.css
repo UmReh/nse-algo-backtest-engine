@@ -1,0 +1,19 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  @apply bg-ivory-100 font-sans text-ink-900 antialiased;
+}
+h1, h2, h3 {
+  @apply font-serif text-forest-900;
+}
+.card {
+  @apply rounded-card bg-ivory-50 p-5 shadow-card ring-1 ring-ivory-300/60;
+}
+.field-label {
+  @apply mb-1 block text-xs font-medium uppercase tracking-wide text-ink-500;
+}
+.field-input {
+  @apply w-full rounded-xl border border-ivory-300 bg-white px-3 py-2 text-sm text-ink-900 focus:border-forest-500 focus:outline-none focus:ring-2 focus:ring-forest-200;
+}

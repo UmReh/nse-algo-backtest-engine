@@ -34,6 +34,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--cash", type=float, default=100_000.0)
     p.add_argument("--sizing", choices=["fixed", "risk"], default="risk",
                    help="fixed: 10%% of equity per entry; risk: 2%% of equity at risk, stop = 2 x ATR(14)")  # fmt: skip
+    p.add_argument("--risk-pct", type=float, default=2.0,
+                   help="percent of equity risked per trade with --sizing risk (default 2)")  # fmt: skip
     p.add_argument("--no-stops", action="store_true",
                    help="ignore the planned stop-loss (risk sizing only), to compare with and without")  # fmt: skip
     p.add_argument("--daily-loss-limit", type=float, default=3.0,
@@ -79,7 +81,7 @@ def stops_text(args: argparse.Namespace) -> str:
 
 
 def sizing_text(args: argparse.Namespace) -> str:
-    how = ("2% of equity at risk per trade, stop = 2 x ATR(14)" if args.sizing == "risk"
+    how = (f"{args.risk_pct:g}% of equity at risk per trade, stop = 2 x ATR(14)" if args.sizing == "risk"
            else "10% of equity per entry")  # fmt: skip
     return f"{args.sizing} ({how}), position cap {args.max_position:.0%} of equity"
 
@@ -205,6 +207,8 @@ def main(argv: list[str] | None = None) -> int:
         return fail("need 0 < --short < --long")
     if not 0 <= args.daily_loss_limit < 100:
         return fail("need 0 <= --daily-loss-limit < 100 (percent; 0 turns it off)")
+    if not 0 < args.risk_pct <= 100:
+        return fail("need 0 < --risk-pct <= 100")
     if not 0 < args.max_position <= 1:
         return fail("need 0 < --max-position <= 1")
     if args.max_positions < 0:
@@ -219,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         long=args.long,
         cash=args.cash,
         sizing=args.sizing,
+        risk_per_trade=args.risk_pct / 100,
         use_stops=not args.no_stops,
         max_position=args.max_position,
         daily_loss_limit=args.daily_loss_limit / 100 or None,  # 0 means off

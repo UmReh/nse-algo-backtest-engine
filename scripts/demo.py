@@ -1009,3 +1009,33 @@ print(
 print(
     "Start the real server with: .venv/Scripts/python -m uvicorn api.main:app --reload   (docs at /docs)"
 )
+
+title("Chunk 24b: the React panel and its one new backend setting (risk per trade %)")
+print(
+    "The panel (frontend/) only collects settings and displays what the API returns. Its 'Risk per trade' box"
+)
+print(
+    "needed a backend setting, so risk_per_trade_pct now exists in the engine, the API and the CLI (default 2)."
+)
+print(
+    f"{symbol}, risk sizing. Quantity bought at the first signal depends on the risk % only when the per-symbol cap"
+)
+print("(default 20%) does not bind first, so the second block lifts the cap to 100%:\n")
+print(f"{'risk %':>8}{'cap %':>7}{'first buy (shares)':>20}{'final equity':>16}")
+for cap in (20, 100):
+    for risk_pct in (2.0, 1.0, 0.5):
+        body = {
+            "symbols": [symbol],
+            "start": start,
+            "end": end,
+            "risk_per_trade_pct": risk_pct,
+            "max_position_pct": cap,
+        }
+        got = web.post("/api/backtest", json=body).json()
+        print(
+            f"{risk_pct:>8g}{cap:>7}{got['trades'][0]['quantity']:>20}{got['metrics']['final_equity']:>16,.2f}"
+        )
+print(
+    "\nRun it in the browser: terminal 1 'python -m uvicorn api.main:app --reload', terminal 2 'cd frontend', 'npm install',"
+)
+print("'npm run dev', then open http://localhost:5173")

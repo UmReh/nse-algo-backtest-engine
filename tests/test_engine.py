@@ -480,3 +480,13 @@ def test_daily_loss_is_measured_from_the_previous_close_not_from_the_starting_ca
         100_000.0,
         4.76,
     )
+
+
+def test_risk_per_trade_scales_the_position_size_by_hand():
+    # risk 2% -> 2,000 / stop distance 4 = 500 shares, cut to 200 by the 20% cap.
+    # risk 0.5% -> 500 / 4 = 125 shares, below the cap, so the risk setting decides.
+    assert stop_run([QUIET, QUIET]).fills[0].quantity == 200
+    assert stop_run([QUIET, QUIET], risk_per_trade=0.005).fills[0].quantity == 125
+    assert (
+        stop_run([QUIET, QUIET], risk_per_trade=0.01).fills[0].quantity == 200
+    )  # 250, capped at 200

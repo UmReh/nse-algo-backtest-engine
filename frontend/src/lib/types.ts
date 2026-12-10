@@ -1,0 +1,128 @@
+// Types mirroring the API's request and response models (src/api/models.py).
+// The panel only displays what the API returns: nothing here is computed in the browser.
+
+export type Sizing = "fixed" | "risk";
+
+export interface BacktestRequest {
+  symbols: string[];
+  start: string; // ISO date
+  end: string; // ISO date, exclusive
+  short: number;
+  long: number;
+  cash: number;
+  sizing: Sizing;
+  stops: boolean;
+  risk_per_trade_pct: number;
+  max_position_pct: number;
+  max_positions: number; // 0 = off
+  max_invested_pct: number; // 0 = off
+  daily_loss_limit_pct: number; // 0 = off
+  kill_switch_pct: number;
+  offline: boolean; // true: stored data only
+}
+
+export interface Metrics {
+  final_equity: number;
+  total_return: number; // fractions: 0.21 = +21%
+  max_drawdown: number;
+  sharpe: number;
+  win_rate: number;
+  num_trades: number;
+  pct_bars_invested: number | null;
+  avg_equity_invested: number | null;
+}
+
+export interface SymbolRow {
+  symbol: string;
+  trades: number;
+  win_rate: number;
+  net_pnl: number;
+  commissions: number;
+  stop_exits: number;
+  exposure: number;
+  buy_and_hold: number;
+  open_shares: number;
+  unrealised_pnl: number;
+}
+
+export interface RiskEvents {
+  daily_limit_days: string[];
+  daily_limit_blocked: number;
+  position_cap_blocked: number;
+  invested_cap_limited: number;
+  cancelled_entries: number;
+  killed: boolean;
+  kill_reason: string;
+}
+
+export interface Trade {
+  symbol: string;
+  entry_date: string;
+  entry_price: number;
+  quantity: number;
+  stop_price: number | null;
+  exit_date: string | null;
+  exit_price: number | null;
+  exit_reason: string; // "stop" | "signal" | "open"
+  holding_days: number;
+  gross_pnl: number | null;
+  commissions: number | null;
+  net_pnl: number | null;
+  unrealised_pnl: number | null;
+  return_pct: number | null;
+  planned_risk_pct: number | null;
+  actual_risk_pct: number | null;
+  r_multiple: number | null;
+}
+
+export interface EquityPoint {
+  date: string;
+  equity: number;
+}
+
+export interface Issue {
+  date: string;
+  kind: string;
+  severity: string; // "error" | "warning"
+  message: string;
+}
+
+export interface BacktestResponse {
+  config: BacktestRequest;
+  symbols: string[];
+  dates: number;
+  metrics: Metrics;
+  per_symbol: SymbolRow[];
+  equal_weight_buy_and_hold: number;
+  stop_exits: number;
+  risk: RiskEvents;
+  trades: Trade[];
+  equity_curve: EquityPoint[];
+  warnings: Record<string, Issue[]>;
+  downloaded: Record<string, number>;
+}
+
+export interface SymbolInfo {
+  symbol: string;
+  rows: number;
+  first_date: string;
+  last_date: string;
+}
+
+export interface DataQuality {
+  symbol: string;
+  rows: number;
+  errors: number;
+  warnings: number;
+  issues: Issue[];
+}
+
+export interface IngestRequest {
+  symbols: string[];
+  start: string;
+  end: string;
+}
+
+export interface IngestResponse {
+  rows_added: Record<string, number>;
+}

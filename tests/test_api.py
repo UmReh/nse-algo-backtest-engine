@@ -214,3 +214,28 @@ def test_a_binding_cap_gives_the_same_blocked_count_in_the_api_and_the_cli(
     printed = int(line.split("blocked")[1].split()[0])
     api = client.post("/api/backtest", json={**BODY, "max_positions": 1}).json()
     assert printed >= 1 and api["risk"]["position_cap_blocked"] == printed
+
+
+@pytest.mark.parametrize("bad", [0, -1, 101])
+def test_risk_per_trade_must_be_a_sensible_percent(client, bad):
+    assert client.post("/api/backtest", json={**BODY, "risk_per_trade_pct": bad}).status_code == 400
+
+
+def test_a_non_default_risk_percent_gives_the_same_trades_in_the_api_and_the_cli(
+    client, db, tmp_path, capsys
+):
+    csv_path = tmp_path / "t.csv"
+    cli_args = ["X.NS", "Y.NS", "--db", str(db), "--offline", "--end", "2024-03-01", "--short", "2",
+                "--long", "3", "--sizing", "risk", "--risk-pct", "1", "--max-position", "1.0",
+                "--log-file", str(tmp_path / "run.log"), "--trade-log", str(csv_path)]  # fmt: skip
+    assert cli.main(cli_args) == 0
+    assert "1% of equity at risk per trade" in capsys.readouterr().out
+    body = {**BODY, "sizing": "risk", "risk_per_trade_pct": 1, "max_position_pct": 100}
+    api = client.post("/api/backtest", json=body).json()
+    with open(csv_path, encoding="utf-8") as f:
+        csv_rows = list(csv.DictReader(f))
+    assert csv_rows and len(csv_rows) == len(api["trades"])
+    for csv_row, trade in zip(csv_rows, api["trades"], strict=True):
+        assert {k: _cell(trade[k]) for k in csv_row} == csv_row
+    default = client.post("/api/backtest", json={**body, "risk_per_trade_pct": 2}).json()
+    assert api["trades"][0]["quantity"] < default["trades"][0]["quantity"]  # 1% risks less than 2%

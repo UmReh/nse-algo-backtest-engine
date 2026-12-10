@@ -50,6 +50,7 @@ def to_config(req: BacktestRequest, db: str) -> RunConfig:
         cash=req.cash,
         sizing=req.sizing,
         use_stops=req.stops,
+        risk_per_trade=req.risk_per_trade_pct / 100,
         max_position=req.max_position_pct / 100,
         daily_loss_limit=req.daily_loss_limit_pct / 100 or None,
         max_positions=req.max_positions or None,

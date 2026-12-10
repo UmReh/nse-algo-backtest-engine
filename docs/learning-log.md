@@ -907,3 +907,53 @@ identical requests give identical JSON; 0 turns limits off; `/api/symbols`, `/ap
 404 for unknown) and `/api/ingest` (rows, 502 on failure, 400 on bad body); CORS only for the dev origin; the no-trading-logic import check.
 `tests/test_catalog.py` for `list_symbols`. Mutation checks (API ignores the position cap, percent not converted, sizing ignored, a trading
 module imported) were each caught. I also started the real server with uvicorn and called it: symbols, a RELIANCE backtest (97,350.46) and `/docs`.
+
+## Chunk 24b — React panel v1 (`frontend/`, plus `risk_per_trade` in the engine, API and CLI)
+
+**What I built:** A browser panel (Vite + React + TypeScript + Tailwind, ivory and deep-green, Inter and Newsreader, rounded cards): a
+sidebar form with every setting (symbols with stored-symbol chips, dates, MA windows, sizing, risk %, stops, caps, daily loss limit,
+kill switch, slippage placeholder), a Run button with loading and error states, a "download data" button, and results: metric cards,
+an equity chart (Recharts), a per-symbol table, risk events, data-quality warnings and a trades table with CSV download. One typed API
+client file (`src/lib/api.ts`) talks to the backend; the dev server proxies `/api`. Backend: the form's "risk %" needed
+`risk_per_trade` to exist, so it is now a parameter of the engine, `RunConfig`, the API (`risk_per_trade_pct`) and the CLI (`--risk-pct`).
+
+**Key concepts:** separating a display layer from the engine, a single typed API client, dependency injection for testability
+(`createApi(fetch, baseUrl)`), rendering components to strings for tests, drift guards between two languages, honest loading and error states.
+
+**Design decision and trade-off:**
+- *The frontend does no calculation.* It receives numbers and formats them (rupees with Indian grouping, percentages, dates in UTC so the
+  viewer's time zone cannot shift a day, "-0.00" never shown). The CSV it builds uses the same columns and 2-decimal rule as the engine's
+  own file. Trade-off: some duplication of the formatting rule, guarded by tests.
+- *Two drift guards across the language boundary:* a Vitest test reads `src/engine/trade_log.py` and fails if the CSV columns differ, and
+  another reads `src/api/models.py` and fails if a form default differs from the API default.
+- *Errors the user can act on:* the API's own sentence is shown for 400 / 404 / 502, and an unreachable API says how to start it.
+- *Only the approved packages* (vite, react, react-dom, typescript, tailwindcss, recharts, vitest). Two consequences I chose rather than
+  asking for more packages: Tailwind 3 (its own CLI builds the CSS, so no PostCSS or plugin packages) and JSX compiled by Vite itself (no React
+  plugin, so no component-state hot reload). Also no `@types/react`, so `tsc` checks the typed library and the tests, not the components;
+  the components are covered by the build and by rendering them to HTML in tests. Adding `@types/react`, `@types/react-dom`,
+  `@types/node` and `@vitejs/plugin-react` would give full type-checking and hot reload: say the word.
+- *The slippage control is visibly disabled* until the slippage chunk, instead of a control that does nothing.
+- *What the real data showed about "risk %":* on RELIANCE with the default 20% position cap, 2% and 1% risk give the same 13-share first buy and
+  the same result (97,350.46); only 0.5% gets under the cap (10 shares). With the cap lifted to 100% the setting really decides:
+  41, 20 and 10 shares and final equity 92,698.87, 96,157.85 and 98,053.45 (a losing strategy loses more the more it risks, which says nothing
+  about whether more or less risk is better). It is the cap finding of Chunk 15, now visible in the UI.
+
+**Likely interview questions:**
+- Why keep calculations out of the frontend? One source of truth: the numbers on screen are exactly the ones the CLI, the tests and the trade
+  log produce; a UI that recomputes can silently disagree.
+- How do you test UI code without a browser? Keep logic in pure modules (API client with an injected fetch, formatters) and render components
+  to HTML strings for smoke and content checks; reserve browser tests for interaction.
+- How do you stop a frontend and backend drifting apart? Shared contracts checked by tests that read both sides, typed response models, and
+  one API client file.
+- Why a dev-server proxy? The browser sees one origin, so there is no CORS to configure in development (the API still allows the dev origin).
+
+**How it is tested:** Vitest, 33 tests. `api.test.ts`: URLs, methods, JSON bodies, base URL, the symbol URL encoding, errors from 400/404/502 carry the
+API's sentence, a non-JSON error body falls back to the status text, a network failure explains how to start the API. `format.test.ts`: rupee
+grouping, no negative zero, percentages with and without a sign, UTC dates, the CSV (same columns as the Python source, closed row with blanks, open
+row, header-only, quoting, trailing newline), symbol parsing, defaults equal to the API's. `render.test.tsx`: the headline numbers as formatted text,
+every section present, per-symbol rows and the open position, "n/a" exposure, CSV button and unrealised text for open trades, risk events in words, a
+tripped kill switch highlighted, warnings grouped by symbol, a control for every setting, chosen-symbol chips, a disabled and busy Run button, and the
+idle app. Backend: `risk_per_trade` by hand (2% gives 500 shares cut to 200 by the cap, 0.5% gives 125), API and CLI parity at 1% risk, validation. My
+first run of the risk test found a real bug (the single-symbol wrapper did not pass the new parameter on); I fixed it. Smoke test: the real backend and the
+Vite dev server together, the API through the proxy returns 94,701.46 for the four stocks, and a bad request shows the readable 400 message. I could not
+look at the page in a browser (the browser extension was not connected), so the visual styling is unverified.
