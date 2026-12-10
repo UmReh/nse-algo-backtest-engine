@@ -32,6 +32,32 @@ cap, `risk` sizing is usually cut back by the cap (on RELIANCE the 2% rule asks 
 not the 2% rule, decides the size; try `--max-position 0.6` to let the 2% rule govern.
 Step-by-step demo of every module: `.venv/Scripts/python scripts/demo.py`.
 
+## Trade log (CSV column guide)
+
+Every run writes one row per trade to `data/trades_<SYMBOL>_<start>_<end>.csv` (so runs do not overwrite each
+other); `--trade-log PATH` overrides the location. Blank means "not applicable". Money and prices are rounded to
+2 decimals in the file only.
+
+| Column | Meaning |
+|---|---|
+| `symbol`, `quantity` | what was traded and how many shares |
+| `entry_date`, `entry_price` | the entry bar and the actual fill price (slippage included) |
+| `stop_price` | the planned stop-loss (risk sizing only; blank for fixed sizing) |
+| `exit_date`, `exit_price` | the exit bar and fill price; blank while the trade is still open |
+| `exit_reason` | `stop` (stop-loss), `signal` (the strategy's own exit) or `open` (still held at the end) |
+| `holding_days` | number of **trading bars** between the entry bar and the exit bar (a same-bar stop-out is 0); for an open trade, bars held so far. It is not calendar days, so weekends and holidays do not count |
+| `gross_pnl` | `(exit - entry) x quantity`; slippage is already inside the prices |
+| `commissions` | entry + exit brokerage and charges |
+| `net_pnl` | `gross_pnl - commissions`: the realised P&L. The sum over closed trades always equals the portfolio's closed-trade P&L (a permanent test) |
+| `unrealised_pnl` | open trades only: `(last close - entry) x quantity - entry commission`; the exit costs are still to pay |
+| `return_pct` | `net_pnl` as a percent of the entry cost (entry value + entry commission) |
+| `planned_risk_pct` | the share of equity the sizing aimed to risk (2%) |
+| `actual_risk_pct` | `(entry - stop) x quantity / equity before the entry`; the cap makes it smaller and a gap-up entry makes it larger than planned |
+| `r_multiple` | `net_pnl / ((entry - stop) x quantity)`: -1 means lost exactly what the stop was meant to risk, -2.5 means a gap lost 2.5 times the plan |
+
+Entries that were cancelled (the bar opened at or below the planned stop) never filled, so they are not trades and
+do not appear in the file; the report counts them.
+
 ## Risk controls
 
 Two brakes that work differently on purpose:

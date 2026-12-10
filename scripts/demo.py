@@ -27,6 +27,7 @@ from engine.portfolio import Portfolio
 from engine.risk.manager import ApprovedOrder, RiskManager
 from engine.strategy.base import Strategy
 from engine.strategy.ma_crossover import MACrossover
+from engine.trade_log import build_trades, write_trade_log
 
 symbol, start, end = (
     sys.argv[1:] + ["RELIANCE.NS", "2024-01-01", "2025-01-01"][len(sys.argv) - 1 :]
@@ -671,3 +672,60 @@ print(
 )
 print("\nKill switch vs daily limit:  kill switch = emergency stop, a person must reset();")
 print("daily limit = circuit breaker, only that day's buys are blocked and it lifts by itself.")
+
+title("Chunk 18: trade log CSV (one row per trade)")
+
+
+class ScriptedSignals(Strategy):
+    """Emits the given signals on the given day indexes (0 = 2024-01-01)."""
+
+    def __init__(self, plan):
+        self.plan = {date(2024, 1, 1) + timedelta(days=i): kind for i, kind in plan.items()}
+
+    def on_bar(self, bar):
+        kind = self.plan.get(bar.date)
+        return SignalEvent(bar.symbol, bar.date, kind) if kind else None
+
+
+print("A) Three hand-checkable trades (200 shares bought at 100, planned stop 96, zero costs):\n")
+cases = [
+    ("normal stop (exit 96)", [(100, 101, 99.5, 100), (99, 100, 95, 96)], {20: SignalType.LONG}),
+    ("gap down (exit 90)", [(100, 101, 99.5, 100), (90, 91, 88, 89)], {20: SignalType.LONG}),
+    ("strategy exit (sold at open 99)", [(100, 101, 99.5, 100), (99, 100, 95, 96)],
+     {20: SignalType.LONG, 21: SignalType.EXIT}),
+]  # fmt: skip
+print(f"{'case':<34}{'exit':>6}{'reason':>8}{'bars':>6}{'net P&L':>10}{'R':>8}{'actual risk':>13}")
+for label, tail, plan in cases:
+    setup_logging(level=logging.WARNING)
+    res = run_backtest("X", make_bars(tail + [(96, 97, 95, 96)]), ScriptedSignals(plan),
+                       broker=SimBroker(0, 0, 0), sizing="risk")  # fmt: skip
+    (t,) = build_trades(res, {"X": 96.0}, 100_000)
+    print(
+        f"{label:<34}{t.exit_price:>6.0f}{t.exit_reason:>8}{t.holding_days:>6}{t.net_pnl:>10,.0f}"
+        f"{t.r_multiple:>8.2f}{t.actual_risk_pct:>12.2f}%"
+    )
+print(
+    "R = net P&L / the rupees the stop put at risk (800). -1R = lost exactly the plan; the gap lost 2.5x the plan."
+)
+
+print("\nB) Real data: the file written by run_backtest.py (selected columns):")
+setup_logging(level=logging.WARNING)
+real = run_backtest(symbol, df, MACrossover(10, 30), sizing="risk")
+real_trades = build_trades(real, {symbol: float(df["close"].iloc[-1])}, INITIAL)
+path = cli.default_trade_log_path(symbol, start, end)
+write_trade_log(real_trades, path)
+print(f"written to {path}\n")
+print(
+    f"{'entry date':<12}{'entry':>9}{'qty':>5}{'stop':>9}{'exit':>9}{'reason':>8}{'bars':>6}"
+    f"{'net P&L':>10}{'R':>7}{'risk%':>7}"
+)
+for t in real_trades:
+    print(
+        f"{t.entry_date!s:<12}{t.entry_price:>9.2f}{t.quantity:>5}{t.stop_price:>9.2f}{t.exit_price:>9.2f}"
+        f"{t.exit_reason:>8}{t.holding_days:>6}{t.net_pnl:>10,.2f}{t.r_multiple:>7.2f}{t.actual_risk_pct:>7.2f}"
+    )
+print(
+    f"\nCheck: CSV net P&L sum {sum(t.net_pnl for t in real_trades):,.2f} == closed-trade P&L sum "
+    f"{sum(real.portfolio.closed_trades):,.2f}"
+)
+print("Every stop exit is a bit worse than -1R: slippage and costs push the loss past the plan.")

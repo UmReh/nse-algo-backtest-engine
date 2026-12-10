@@ -643,3 +643,54 @@ scenario where the previous close (105,000) differs from the starting cash prove
 previous close (4.76%). `tests/test_run_backtest.py`: the report line, the option, and bad values. I also broke the code on
 purpose four ways (wrong day-start equity, a limit that never lifts, no blocking, `<=` instead of `<`); the right
 tests failed each time.
+
+## Chunk 18 — Trade log CSV (`src/engine/trade_log.py`, CLI)
+
+**What I built:** `build_trades(result, last_prices, initial_cash)` pairs every buy with its sell and returns
+`Trade` rows; `write_trade_log` writes them as CSV. Every CLI run writes
+`data/trades_<SYMBOL>_<start>_<end>.csv` (so runs do not overwrite each other; `--trade-log PATH` overrides). Columns:
+entry and exit (date, price), stop, exit reason (stop / signal / open), holding bars, gross P&L, commissions, net P&L,
+unrealised P&L (open trades), return %, planned and actual risk %, and the R-multiple. The README has the column guide.
+
+**Key concepts:** trade-level analysis vs aggregate metrics, R-multiples, planned vs actual risk, reconciliation
+(the log must agree with the books), separating realised from unrealised P&L, deterministic output.
+
+**Design decision and trade-off:**
+- *Built after the run from the fills, not inside the loop.* The event loop is untouched and the pairing is a pure,
+  separately tested function. Trade-off: it relies on the engine's current behaviour (whole-position exits, no
+  pyramiding), so unmatched fills raise an error instead of producing a plausible but wrong row.
+- *One shared formula for actual risk* (`entry_risk_pct`) is used by the engine's log and the CSV, so the two cannot
+  disagree (tested against the log).
+- *Realised and unrealised are separate columns,* and an open trade has a blank net P&L, so the two are never summed by
+  accident. Cancelled entries are not trades (they never filled) and are only counted in the report.
+- *`holding_days` counts trading bars,* not calendar days (a same-bar stop-out is 0): the engine only knows bars, and
+  calendar days would be inflated by weekends and holidays.
+- *R-multiple* normalises every trade by what its stop was meant to risk, so trades of different sizes and prices are
+  comparable.
+- *Rounding only when writing* (2 decimals, no "-0.00"); the file is byte-identical for the same run.
+
+**What the real data showed:** the four RELIANCE trades are -0.67R (strategy exit) and -1.16R, -1.11R, -1.14R (stops).
+A stop exit is always a little worse than -1R: slippage and costs make the loss bigger than the plan even when the
+stop fills at its price. Their actual risk was 0.55-0.79% of equity, not the planned 2%, because the position cap cut
+the size. Total net P&L -2,649.54 equals the report's closed-trade sum.
+
+**Likely interview questions:**
+- Why keep a trade log when you have metrics? Aggregates hide how results arise: one gap loss or a few outliers can
+  dominate. A trade log lets you see the distribution, check exits and costs, and audit any single trade.
+- What is an R-multiple? Profit or loss divided by the initial risk of the trade (entry minus stop, times size). It makes
+  trades comparable; an edge shows as positive average R, and a -2.5R trade shows a stop that did not protect.
+- How do you know the log is right? It is reconciled against the portfolio: the sum of net P&L over closed trades equals
+  the portfolio's closed-trade P&L in every scenario (stops, gaps, costs, fixed and risk sizing), as a permanent test.
+- Why can a stop-loss exit be worse than -1R? Slippage and commissions on the exit, and gap-downs through the stop.
+
+**How it is tested:** `tests/test_trade_log.py`, using the stop-loss scenarios (200 shares bought at 100, stop 96):
+normal stop (exit 96, gross -800, -1.00R, planned 2.0 / actual 0.8, holding 1 bar); gap down (exit 90, -2,000, -2.50R);
+strategy exit (exit 99, -200, -0.25R); a stop on the entry bar (0 bars, actual risk 0.2); default costs (commissions
+40.01 + 39.19, net -898.80 equal to the portfolio's number); an open position (+2,000 unrealised, blank exit and net);
+fixed sizing (blank stop, risk and R columns). The permanent invariant test checks, for six scenarios including
+multi-trade ZIGZAG runs with costs, that each row's net P&L and their sum equal `portfolio.closed_trades` and that there
+is one open row per open position. Unmatched or partial fills raise. File format: exact header, `\n` endings, blanks not
+"None", no "-0.00", folders created, header-only for no trades, identical bytes for the same run. CLI tests: default
+file name with symbol and dates, `--trade-log` override, row count in the report, and safe names for symbols like ^NSEI.
+Mutation checks (ignoring the exit commission, holding days off by one, labelling every exit "signal", a wrong R
+denominator) were each caught.

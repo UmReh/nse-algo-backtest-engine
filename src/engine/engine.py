@@ -34,6 +34,7 @@ from engine.metrics import Metrics, compute_metrics
 from engine.portfolio import Portfolio
 from engine.risk.manager import RiskManager
 from engine.strategy.base import Strategy
+from engine.trade_log import entry_risk_pct
 
 log = logging.getLogger("engine.engine")
 
@@ -111,7 +112,9 @@ def run_backtest(
             extra = {}
             if fill.side is Side.BUY and fill.stop_price is not None:
                 # real risk of this entry in % of equity: a gap-up entry has more than was planned
-                actual = (fill.price - fill.stop_price) * fill.quantity / portfolio.equity * 100
+                actual = entry_risk_pct(
+                    fill.price, fill.stop_price, fill.quantity, portfolio.equity
+                )
                 extra = {"planned_risk_pct": round(portfolio.risk_per_trade * 100, 2),
                          "actual_risk_pct": round(actual, 2), "stop": round(fill.stop_price, 2)}  # fmt: skip
             portfolio.on_fill(fill)

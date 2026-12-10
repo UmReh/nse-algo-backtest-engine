@@ -40,7 +40,7 @@ def db(tmp_path):
 
 def run(db, tmp_path, *extra, symbol="X.NS"):
     args = [symbol, "--db", str(db), "--offline", "--end", "2024-03-01",
-            "--short", "2", "--long", "3", "--sizing", "fixed", "--log-file", str(tmp_path / "run.log"), *extra]  # fmt: skip
+            "--short", "2", "--long", "3", "--sizing", "fixed", "--log-file", str(tmp_path / "run.log"), "--trade-log", str(tmp_path / "trades.csv"), *extra]  # fmt: skip
     return cli.main(args)
 
 
@@ -109,7 +109,7 @@ def test_report_says_so_when_there_is_no_open_position(tmp_path, capsys):
 
 def plain_args(db, tmp_path, *extra):
     return ["X.NS", "--db", str(db), "--offline", "--end", "2024-03-01", "--short", "2", "--long", "3",
-            "--log-file", str(tmp_path / "run.log"), *extra]  # fmt: skip
+            "--log-file", str(tmp_path / "run.log"), "--trade-log", str(tmp_path / "trades.csv"), *extra]  # fmt: skip
 
 
 def test_default_sizing_is_risk_and_shows_in_the_report(db, tmp_path, capsys):
@@ -173,3 +173,38 @@ def test_bad_daily_loss_limit_is_a_clear_error(db, tmp_path, capsys):
     for bad in ("-1", "100"):
         assert run(db, tmp_path, "--daily-loss-limit", bad) == 1
         assert "--daily-loss-limit" in capsys.readouterr().err
+
+
+def test_trade_log_default_name_includes_symbol_and_dates_and_is_written(
+    db, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(
+        tmp_path
+    )  # the default path is relative: data/trades_<SYMBOL>_<start>_<end>.csv
+    args = ["X.NS", "--db", str(db), "--offline", "--start", "2024-01-01", "--end", "2024-03-01",
+            "--short", "2", "--long", "3", "--sizing", "fixed", "--log-file", str(tmp_path / "run.log")]  # fmt: skip
+    assert cli.main(args) == 0
+    expected = tmp_path / "data" / "trades_X.NS_2024-01-01_2024-03-01.csv"
+    assert expected.exists()
+    out = capsys.readouterr().out
+    assert "Trade log written to data/trades_X.NS_2024-01-01_2024-03-01.csv" in out
+    rows = expected.read_text(encoding="utf-8").splitlines()
+    assert rows[0].startswith("symbol,entry_date,entry_price") and len(rows) > 1
+
+
+def test_trade_log_option_overrides_the_default_path(db, tmp_path, capsys):
+    custom = tmp_path / "mine" / "t.csv"
+    assert run(db, tmp_path, "--trade-log", str(custom)) == 0
+    lines = custom.read_text(encoding="utf-8").splitlines()
+    out = capsys.readouterr().out
+    assert f"({len(lines) - 1} trade(s)" in out  # the report's count matches the rows in the file
+    assert not (tmp_path / "data").exists()  # and nothing was written to the default location
+
+
+def test_default_trade_log_path_is_safe_for_odd_symbols():
+    assert cli.default_trade_log_path("RELIANCE.NS", "2024-01-01", "2025-01-01") == (
+        "data/trades_RELIANCE.NS_2024-01-01_2025-01-01.csv"
+    )
+    assert cli.default_trade_log_path("^NSEI", "2024-01-01", "2025-01-01") == (
+        "data/trades__NSEI_2024-01-01_2025-01-01.csv"
+    )

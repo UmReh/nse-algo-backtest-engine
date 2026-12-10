@@ -9,6 +9,7 @@ line to stderr and return exit code 1 (no tracebacks).
 
 import argparse
 import logging
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ from engine.engine import BacktestResult, run_backtest
 from engine.logging_setup import setup_logging
 from engine.risk.manager import RiskManager
 from engine.strategy.ma_crossover import MACrossover
+from engine.trade_log import Trade, build_trades, write_trade_log
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -41,8 +43,16 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                    help="risk manager cap: max position value as a fraction of equity")  # fmt: skip
     p.add_argument("--db", default="data/market.db")
     p.add_argument("--log-file", default="data/run.log")
+    p.add_argument("--trade-log", default=None, metavar="PATH",
+                   help="trade log CSV (default: data/trades_<SYMBOL>_<start>_<end>.csv)")  # fmt: skip
     p.add_argument("--offline", action="store_true", help="skip the download; use stored data only")
     return p.parse_args(argv)
+
+
+def default_trade_log_path(symbol: str, start: str, end: str) -> str:
+    """One file per symbol and date range, so runs do not overwrite each other."""
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", symbol)  # e.g. ^NSEI is not a safe file name
+    return f"data/trades_{safe}_{start}_{end}.csv"
 
 
 def fail(message: str) -> int:
@@ -50,7 +60,7 @@ def fail(message: str) -> int:
     return 1
 
 
-def report(args: argparse.Namespace, result: BacktestResult, bars) -> None:
+def report(args: argparse.Namespace, result: BacktestResult, bars, trades: list[Trade]) -> None:
     m, pf = result.metrics, result.portfolio
     first, last = bars["close"].iloc[0], bars["close"].iloc[-1]
     print(f"\nBacktest: {args.symbol}  MA {args.short}/{args.long}  {len(bars)} bars "
@@ -108,7 +118,10 @@ def report(args: argparse.Namespace, result: BacktestResult, bars) -> None:
         print("  (included in final equity, but not counted in closed trades or win rate)")
     else:
         print("\nOpen position: none")
-    print(f"\nLog written to {args.log_file}")
+    print(
+        f"\nTrade log written to {args.trade_log} ({len(trades)} trade(s); see the README column guide)"
+    )
+    print(f"Log written to {args.log_file}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -163,9 +176,12 @@ def main(argv: list[str] | None = None) -> int:
             sizing=args.sizing,
             use_stops=not args.no_stops,
         )
+        trades = build_trades(result, {args.symbol: float(bars["close"].iloc[-1])}, args.cash)
     except ValueError as e:
         return fail(str(e))  # e.g. "bad data for X: high_below_low on 2024-01-25"
-    report(args, result, bars)
+    args.trade_log = args.trade_log or default_trade_log_path(args.symbol, args.start, args.end)
+    write_trade_log(trades, args.trade_log)
+    report(args, result, bars, trades)
     return 0
 
 
