@@ -34,6 +34,29 @@ cap, `risk` sizing is usually cut back by the cap (on RELIANCE the 2% rule asks 
 not the 2% rule, decides the size; try `--max-position 0.6` to let the 2% rule govern.
 Step-by-step demo of every module: `.venv/Scripts/python scripts/demo.py`.
 
+## Web API (FastAPI)
+
+The browser panel talks to a small HTTP API in `src/api`. It contains no trading logic: it calls the same engine functions as the
+command line (`engine.runner.run_config`, `engine.summary.summarize`), so the numbers are identical (a test compares them).
+
+```
+.venv/Scripts/python -m uvicorn api.main:app --reload
+```
+Then open http://127.0.0.1:8000/docs for the interactive documentation. The database is `data/market.db`; set the `ALGO_DB`
+environment variable to use another file.
+
+| Endpoint | What it does |
+|---|---|
+| `POST /api/backtest` | all settings in; metrics, per-symbol table, risk events, trades, equity curve, data-quality warnings out |
+| `GET /api/symbols` | symbols stored in the database, with row counts and date range |
+| `GET /api/data-quality/{symbol}` | every data-quality issue of a stored symbol (errors and warnings) |
+| `POST /api/ingest` | download symbols from Yahoo into the database (explicit; a backtest never downloads unless `offline` is false) |
+
+Inputs use percent with a `_pct` suffix (`max_position_pct`, `max_invested_pct`, `daily_loss_limit_pct`, `kill_switch_pct`);
+`max_positions`, `max_invested_pct` and `daily_loss_limit_pct` turn the limit off at 0. Bad input is an HTTP 400 with one readable
+message, an unknown symbol on the data-quality route is 404, and a failed download is 502. Example:
+`curl -X POST localhost:8000/api/backtest -H "content-type: application/json" -d '{"symbols":["RELIANCE.NS"],"start":"2024-01-01","end":"2025-01-01"}'`
+
 ## Multiple symbols
 
 Pass several symbols to `run_backtest.py`: every symbol is ingested, data-quality warnings are shown per symbol, and the

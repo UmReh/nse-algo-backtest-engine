@@ -985,3 +985,27 @@ else:
     print(
         "(store at least two symbols first: run_backtest.py RELIANCE.NS TCS.NS HDFCBANK.NS INFY.NS)"
     )
+
+title("Chunk 24a: the HTTP API (src/api), called in-process here")
+from fastapi.testclient import TestClient
+
+from api.main import create_app
+
+web = TestClient(create_app(DB))
+print("GET /api/symbols ->", [(s["symbol"], s["rows"]) for s in web.get("/api/symbols").json()])
+resp = web.post("/api/backtest", json={"symbols": [symbol], "start": start, "end": end})
+data = resp.json()
+print(f"POST /api/backtest -> HTTP {resp.status_code}; keys: {sorted(data)}")
+print(
+    f"  final equity {data['metrics']['final_equity']:,.2f}, {len(data['trades'])} trades,"
+    f" {len(data['equity_curve'])} equity points  (same as the CLI: it calls the same engine function)"
+)
+bad = web.post("/api/backtest", json={"symbols": [symbol], "start": end, "end": start, "cash": -1})
+print(f"bad input -> HTTP {bad.status_code}: {bad.json()['detail']}")
+dq = web.get(f"/api/data-quality/{symbol}").json()
+print(
+    f"GET /api/data-quality/{symbol} -> {dq['rows']} rows, {dq['errors']} errors, {dq['warnings']} warnings"
+)
+print(
+    "Start the real server with: .venv/Scripts/python -m uvicorn api.main:app --reload   (docs at /docs)"
+)

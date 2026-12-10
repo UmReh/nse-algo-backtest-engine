@@ -3,11 +3,12 @@ name = "algo-engine"
 version = "0.1.0"
 description = "Small event-driven backtesting engine with a risk layer, for Indian equities"
 requires-python = ">=3.11"
-dependencies = ["pandas", "yfinance", "pytest", "ruff"]
+dependencies = ["pandas", "yfinance", "pytest", "ruff", "fastapi", "uvicorn", "pydantic", "httpx"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]
 
 [tool.ruff]
 line-length = 100

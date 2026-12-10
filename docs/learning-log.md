@@ -864,3 +864,46 @@ portfolio's closed trades across symbols. `tests/test_run_backtest.py`: a two-sy
 the report reconcile with the runner, default portfolio file name, per-symbol warnings (`warning [X.NS]:`), a symbol without data is
 named, `--max-positions` really limits, and the new options are validated. Mutation checks (exposure missing the open trade's last
 date, the runner ignoring the position cap, the trade list built from one symbol's price) were each caught.
+
+## Chunk 24a — HTTP API over the engine (`src/api`, `engine/data/catalog.py`)
+
+**What I built:** A FastAPI app with four endpoints: `POST /api/backtest` (all settings in; metrics, per-symbol table, risk events, trades,
+equity curve and data-quality warnings out), `GET /api/symbols`, `GET /api/data-quality/{symbol}` and `POST /api/ingest`. Pydantic models
+validate requests and shape responses; bad input is a 400 with one readable sentence, an unknown symbol is 404 and a failed download is 502.
+`create_app(db_path)` makes the database injectable; CORS allows only the local Vite dev server.
+
+**Key concepts:** thin API layer, request validation at the trust boundary, response models, dependency injection of the database path,
+units in field names (`_pct`), idempotent reads vs explicit side effects (downloading).
+
+**Design decision and trade-off:**
+- *No trading logic in the API.* It converts JSON to a `RunConfig`, calls `run_config` and `summarize`, and converts the results back. A test
+  parses the package and fails if it ever imports the portfolio, risk, strategy, execution, indicator, ranking, engine-loop, metrics or event
+  modules. Even listing the stored symbols went into an engine function (`list_symbols`), so the API never writes SQL.
+- *Same numbers as the CLI by construction, and proven:* the API result is compared with the CLI's printed final equity, per-symbol net P&L and
+  trades, and every cell of every trade against the CSV the CLI wrote; a second comparison uses a binding position cap so a wrongly wired
+  setting would show up (the default caps do not bind on the test data).
+- *A backtest uses stored data by default (`offline=true`)* so an API call never silently hits the network; downloading is an explicit
+  `POST /api/ingest`. The CLI's default is the opposite (it downloads), a deliberate difference for a service.
+- *Percent inputs end in `_pct` and 0 means "off"* for the limits, so the panel's number boxes map straight to the fields.
+- *The equity curve is passed through as the engine produced it:* computing drawdown or markers in the API would be calculation, so those come
+  from an engine function in the chart-data chunk.
+- *400 for validation errors instead of FastAPI's default 422:* one error shape for every bad input (pydantic errors and engine `RunError`s).
+  Trade-off: 422 is the framework convention; 400 is what the panel and the brief asked for.
+
+**Likely interview questions:**
+- Why keep business logic out of the API layer? It can then be tested without HTTP, reused by other front ends (CLI, UI) and cannot drift;
+  the API is just translation and validation.
+- How do you prove the API and the CLI agree? Same inputs through both, compare the printed headline numbers and every trade row.
+- Why validate in the API when the engine validates too? The API is a trust boundary: reject malformed input early with a clear message,
+  keep the engine's own checks as the last line of defence.
+- Why is the download an explicit endpoint? A read-style request should not trigger slow network side effects; keeping them separate makes
+  behaviour predictable and testable.
+
+**How it is tested:** `tests/test_api.py` (29 tests, FastAPI `TestClient`): the response has every field the panel needs; API equals CLI
+(headline equity, per-symbol trades and P&L, all CSV cells; and with a binding `--max-positions 1`); 15 bad inputs are 400 with a message
+(empty or malformed symbols, negative cash, unknown sizing, short >= long, start >= end, a bad date, percentages out of range, a negative cap,
+no stored data), missing fields and broken JSON too, a missing database; defaults equal the CLI defaults; no download happens unless asked;
+identical requests give identical JSON; 0 turns limits off; `/api/symbols`, `/api/data-quality` (warnings, errors after inserting a bad row,
+404 for unknown) and `/api/ingest` (rows, 502 on failure, 400 on bad body); CORS only for the dev origin; the no-trading-logic import check.
+`tests/test_catalog.py` for `list_symbols`. Mutation checks (API ignores the position cap, percent not converted, sizing ignored, a trading
+module imported) were each caught. I also started the real server with uvicorn and called it: symbols, a RELIANCE backtest (97,350.46) and `/docs`.
