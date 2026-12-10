@@ -997,3 +997,62 @@ labelled stop, price bars in order, a missing bar, no trades, determinism. `test
 consistent with the trades, metrics and equity curve. Vitest (43 in total): mappers (candles, arrow position and colour, marker text, same-date lookup) and
 the legend text, plus the new sections in the rendered results. Mutation checks: drawdown ignoring the starting cash, every exit labelled signal, marker
 price changed, buys drawn above the bar, a stop coloured like an exit, the results view without the drawdown chart: each was caught.
+
+## Chunk 21 — Out-of-sample check (`engine/out_of_sample.py`, `scripts/out_of_sample.py`, `/api/out-of-sample`, panel tab)
+
+**What I built:** `run_out_of_sample` runs a grid of moving-average windows (short 5/10/20 x long 30/50/100) on a training period only, ranks the pairs by
+`(-Sharpe, -total return, short, long)`, takes the best, and runs that pair on a later test period. It reports the grid, the chosen pair in-sample and
+out-of-sample side by side, the median Sharpe of the grid, and overfitting warnings (Sharpe drop above 1.0, profit turned into loss, no trades out-of-sample).
+The same function backs a CLI (`scripts/out_of_sample.py`), an API endpoint and a panel tab with the ranked grid, two result cards and a warning or
+"no warning" banner. The API request models now share one base class of run settings, so the out-of-sample endpoint duplicates no field.
+
+**Key concepts:** overfitting, in-sample vs out-of-sample, selection bias ("the winner of many tries is partly luck"), data leakage, deterministic selection
+rules, the sample-size problem (one trade is not evidence).
+
+**Why the best backtest is usually too optimistic:** with nine candidate pairs, even if none had any edge, the best of nine looks good by chance; and the
+chosen pair was selected BECAUSE it fit that period (including its noise). The median of the grid is the honest "typical" value; the gap between best and
+median, and then to the out-of-sample number, shows how much of the result was selection.
+
+**Design decision and trade-off:**
+- *Leakage is prevented by construction and by tests.* Training runs receive `end = training end` (exclusive), so the engine cannot read later rows; the test
+  window must start on or after the training end (overlap is an error). Tests: (1) record every date range the engine is given and assert the nine training
+  runs end at the training end and only the last run touches the test window; (2) a scramble test replaces the whole test year with a different path and
+  asserts the chosen pair, every in-sample number and the in-sample equity curve are identical while the out-of-sample result changes; (3) a guard inside the
+  scramble test asserts that a leaky selection WOULD have picked a different pair on that data, so the test cannot pass vacuously.
+- *I found my own scramble was too weak.* Mutating the code to rank pairs by the test-period Sharpe slipped past the first scramble test, because on that
+  scrambled path the test data happened to prefer the same pair as the training data. I measured which test paths prefer a different pair, switched to one
+  (a fast oscillation) and added the guard; the mutation is now caught by three tests.
+- *Deterministic ranking:* ties in Sharpe are broken by return, then by smaller windows, so two runs can never disagree (tested by hand on four rows).
+- *Cold start:* every run starts with no history, so long windows spend their first bars warming up in both periods alike. Stated, not hidden; using earlier
+  bars purely as warm-up would be a fairer test and is a possible upgrade.
+- *Warning thresholds are constants with a plain-language reason,* not magic: a Sharpe drop above 1.0 (exactly 1.0 does not warn, tested), a sign flip of the
+  return, and no trades out-of-sample (it cannot confirm anything).
+- *Downloads happen once for the whole span,* then every run reads stored data.
+
+**What the real data showed (RELIANCE, choose on 2023, test on 2024):** the 2023 winner was 5/50 with Sharpe 1.76, +4.19%, from ONE closed trade, against a
+grid median of 1.43. In 2024 the same pair made -2.12% with Sharpe -1.13 over 4 trades: a Sharpe drop of 2.88 and a profit turned into a loss, so both warnings
+fired. The four-stock portfolio (RELIANCE, TCS, HDFCBANK, INFY) chose 10/30 (the default pair): 2023 +5.62%, Sharpe 1.01 over 10 closed trades, median 0.81;
+2024 -5.30%, Sharpe -1.08 (the same 94,701.46 as the plain four-stock run, as it must be); drop 2.09, both warnings fired. Neither stock selection nor
+parameter selection survived into the next year, which is exactly what the check is for. It is one test year, so it is not proof that the strategy has no
+edge, only a reason not to believe the in-sample numbers.
+
+**Likely interview questions:**
+- What is overfitting and how do you detect it? A model that fits the noise of its training data; detect it by testing on data the choice never saw and
+  comparing: a large drop from in-sample to out-of-sample is the symptom.
+- How do you make sure there is no look-ahead in your validation? The selection function is only given training data; test data is read only after the pair
+  is fixed; a scramble test proves the test data cannot influence the choice, and a guard proves the scramble could have revealed a leak.
+- Why is the best of many backtests optimistic? Selection bias: you pick the maximum of noisy estimates, so it is biased upwards; report the median too.
+- Why compare to the median? It is the performance you would expect from picking a pair without looking at results.
+- What are the limits of one in-sample/out-of-sample split? One test period is one sample; a walk-forward scheme with several splits is more convincing.
+
+**How it is tested:** `tests/test_out_of_sample.py` (12): ranking and tie-breaks by hand ((10,50) beats (20,50) on a full tie because its short window is smaller;
+a no-trade pair can win when everything else loses), warning thresholds (drop 1.1 warns, exactly 1.0 does not, profit to loss, no trades), the grid has all nine
+pairs ranked and is deterministic, the in-sample numbers are the best row's own, the pair tested is the pair chosen, the date ranges the engine was given, the
+scramble test with its guard, invalid pairs skipped and an empty grid is an error, overlapping and backwards windows rejected, a window with no data, and the
+download happening once per symbol for the whole span (and failures wrapped). `tests/test_out_of_sample_cli.py` (5): the report sections, the printed numbers
+equal the engine's, the warning appears exactly when the engine found one, custom grids and windows, and one-line errors. `tests/test_api.py` (+16): the
+response equals the engine, the API and the CLI print the same numbers, defaults, and 12 kinds of bad input are a 400 with a message. Vitest (+14): the client
+method and its error message, grid-text parsing, settings without dates and windows, defaults equal to the API's (a test reads the Python file), the view in
+both verdict states (warning with each reason, no warning), the chosen badge on the right row, the form, and the tabs. Mutation checks: training runs allowed to
+read the test period (2 tests), ranking by the test Sharpe (3 tests), a missing return tie-break, a warning at exactly 1.0, the test run using the wrong pair,
+an inverted warning banner, a wrong highlighted row (not caught at first, so the test was tightened), settings leaking dates: all caught.

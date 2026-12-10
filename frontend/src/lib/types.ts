@@ -21,6 +21,18 @@ export interface BacktestRequest {
   offline: boolean; // true: stored data only
 }
 
+/** Everything about how to run, shared by a backtest and an out-of-sample check. */
+export type RunSettings = Omit<BacktestRequest, "start" | "end" | "short" | "long">;
+
+export interface OutOfSampleRequest extends RunSettings {
+  train_start: string;
+  train_end: string; // exclusive
+  test_start: string;
+  test_end: string; // exclusive
+  shorts: number[];
+  longs: number[];
+}
+
 export interface Metrics {
   final_equity: number;
   total_return: number; // fractions: 0.21 = +21%
@@ -158,4 +170,32 @@ export interface IngestRequest {
 
 export interface IngestResponse {
   rows_added: Record<string, number>;
+}
+
+export interface GridRow {
+  short: number;
+  long: number;
+  metrics: Metrics;
+  buy_and_hold: number;
+}
+
+export interface Period {
+  start: string;
+  end: string;
+  short: number;
+  long: number;
+  metrics: Metrics;
+  buy_and_hold: number; // equal-weight buy and hold over the same period
+}
+
+export interface OutOfSampleResponse {
+  config: OutOfSampleRequest;
+  grid: GridRow[]; // ranked on the training period, best first
+  best: { short: number; long: number };
+  in_sample: Period;
+  out_of_sample: Period;
+  grid_median_sharpe: number;
+  sharpe_drop: number;
+  overfit_warning: boolean;
+  warnings: string[];
 }

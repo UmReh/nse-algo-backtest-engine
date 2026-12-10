@@ -7,6 +7,8 @@ import type {
   DataQuality,
   IngestRequest,
   IngestResponse,
+  OutOfSampleRequest,
+  OutOfSampleResponse,
   SymbolInfo,
 } from "./types";
 
@@ -61,6 +63,8 @@ export function createApi(fetchImpl: FetchLike = (i, o) => fetch(i, o), baseUrl 
     dataQuality: (symbol: string) =>
       request<DataQuality>(`/api/data-quality/${encodeURIComponent(symbol)}`),
     backtest: (req: BacktestRequest) => request<BacktestResponse>("/api/backtest", post(req)),
+    outOfSample: (req: OutOfSampleRequest) =>
+      request<OutOfSampleResponse>("/api/out-of-sample", post(req)),
     ingest: (req: IngestRequest) => request<IngestResponse>("/api/ingest", post(req)),
   };
 }

@@ -50,12 +50,30 @@ environment variable to use another file.
 | `POST /api/backtest` | all settings in; metrics, per-symbol table, risk events, trades, equity curve, data-quality warnings out |
 | `GET /api/symbols` | symbols stored in the database, with row counts and date range |
 | `GET /api/data-quality/{symbol}` | every data-quality issue of a stored symbol (errors and warnings) |
+| `POST /api/out-of-sample` | choose MA windows on a training period, test them on a later one: ranked grid, in-sample vs out-of-sample, warnings |
 | `POST /api/ingest` | download symbols from Yahoo into the database (explicit; a backtest never downloads unless `offline` is false) |
 
 Inputs use percent with a `_pct` suffix (`max_position_pct`, `max_invested_pct`, `daily_loss_limit_pct`, `kill_switch_pct`);
 `max_positions`, `max_invested_pct` and `daily_loss_limit_pct` turn the limit off at 0. Bad input is an HTTP 400 with one readable
 message, an unknown symbol on the data-quality route is 404, and a failed download is 502. Example:
 `curl -X POST localhost:8000/api/backtest -H "content-type: application/json" -d '{"symbols":["RELIANCE.NS"],"start":"2024-01-01","end":"2025-01-01"}'`
+
+## Out-of-sample check
+
+Trying many parameter pairs and keeping the best makes the best result optimistic: part of it is luck. `scripts/out_of_sample.py` runs a small grid of
+moving-average windows (short 5/10/20 x long 30/50/100) on a TRAINING period only, picks the best pair by Sharpe (ties: higher return, then smaller
+windows), and then tests that pair, untouched, on a later period:
+
+```
+.venv/Scripts/python scripts/out_of_sample.py RELIANCE.NS                       # choose on 2023, test on 2024
+.venv/Scripts/python scripts/out_of_sample.py RELIANCE.NS TCS.NS HDFCBANK.NS INFY.NS --shorts 5,10,20 --longs 30,50,100
+```
+It prints the ranked grid, the chosen pair's in-sample and out-of-sample results side by side, the median Sharpe of the grid (how much picking the best
+flattered it), and warns when the Sharpe fell by more than 1.0, when a profit turned into a loss, or when the test period made no trades. The test period
+must start on or after the training end (otherwise it is an error), and the training runs never read a row on or after the training end (tested by
+scrambling the test period and by recording every date range the engine was given). Every run starts cold, so long windows spend their first bars
+warming up; one test period is one sample, so even a pass is weak evidence. The same check is `POST /api/out-of-sample` and the "Out-of-sample" tab of
+the panel.
 
 ## Browser panel (React)
 

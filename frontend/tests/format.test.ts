@@ -9,7 +9,7 @@ import {
   signedPercent,
   tradesToCsv,
 } from "../src/lib/format";
-import { DEFAULT_REQUEST, joinSymbols, parseSymbols } from "../src/lib/form";
+import { DEFAULT_OOS, DEFAULT_REQUEST, joinSymbols, parseIntList, parseSymbols, settingsOf } from "../src/lib/form";
 import type { Trade } from "../src/lib/types";
 
 const closed: Trade = {
@@ -94,5 +94,33 @@ describe("form helpers", () => {
     expect(DEFAULT_REQUEST.daily_loss_limit_pct).toBe(grab("daily_loss_limit_pct"));
     expect(DEFAULT_REQUEST.kill_switch_pct).toBe(grab("kill_switch_pct"));
     expect(DEFAULT_REQUEST.risk_per_trade_pct).toBe(grab("risk_per_trade_pct"));
+  });
+});
+
+describe("out-of-sample form helpers", () => {
+  it("parses a list of window sizes: whole numbers of at least 1, in order, without repeats", () => {
+    expect(parseIntList("5, 10 20")).toEqual([5, 10, 20]);
+    expect(parseIntList("30;50,30")).toEqual([30, 50]);
+    expect(parseIntList("five, 0, -3, 2.5, 7")).toEqual([7]);
+    expect(parseIntList("")).toEqual([]);
+  });
+
+  it("keeps only how-to-run settings: no dates and no MA windows", () => {
+    const s = settingsOf(DEFAULT_REQUEST) as Record<string, unknown>;
+    for (const gone of ["start", "end", "short", "long"]) expect(s).not.toHaveProperty(gone);
+    expect(s.sizing).toBe("risk");
+    expect(s.max_positions).toBe(3);
+    expect(s.symbols).toEqual(["RELIANCE.NS"]);
+  });
+
+  it("defaults to the same windows and grids as the API", () => {
+    const py = readFileSync(new URL("../../src/api/models.py", import.meta.url), "utf-8");
+    const list = (name: string) => {
+      const m = new RegExp(`${name}: list\\[int\\] = Field\\(\\s*\\[([\\d, ]+)\\]`).exec(py)?.[1] ?? "";
+      return m.split(",").map((x) => Number(x.trim()));
+    };
+    expect(DEFAULT_OOS.shorts).toEqual(list("shorts"));
+    expect(DEFAULT_OOS.longs).toEqual(list("longs"));
+    expect(DEFAULT_OOS.train_end <= DEFAULT_OOS.test_start).toBe(true);
   });
 });

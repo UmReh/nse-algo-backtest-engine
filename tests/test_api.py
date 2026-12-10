@@ -279,3 +279,103 @@ def test_chart_is_consistent_with_the_rest_of_the_response(client):
     )  # a buy and a sell per closed trade, a buy if open
     reasons = {m["reason"] for sc in chart["symbols"].values() for m in sc["markers"]}
     assert reasons <= {"entry", "stop", "signal"} and "entry" in reasons
+
+
+# ------------------------------------------------------------- out-of-sample (Chunk 21)
+OOS_BODY = {"symbols": ["X.NS"], "train_start": "2023-01-01", "train_end": "2024-01-01",
+            "test_start": "2024-01-01", "test_end": "2025-01-01", "sizing": "fixed"}  # fmt: skip
+
+
+@pytest.fixture
+def oos_db(tmp_path):
+    from test_out_of_sample import make_db, wave
+
+    return make_db(tmp_path / "oos.db", {"X.NS": wave()})
+
+
+@pytest.fixture
+def oos_client(oos_db):
+    return TestClient(create_app(str(oos_db)))
+
+
+def engine_result(oos_db):
+    from engine.out_of_sample import OOSConfig, Window, run_out_of_sample
+    from engine.runner import RunConfig
+
+    base = RunConfig(symbols=("X.NS",), sizing="fixed", db=str(oos_db), offline=True)
+    return run_out_of_sample(
+        OOSConfig(base, Window("2023-01-01", "2024-01-01"), Window("2024-01-01", "2025-01-01"))
+    )
+
+
+def test_out_of_sample_endpoint_returns_exactly_what_the_engine_computes(oos_client, oos_db):
+    body = oos_client.post("/api/out-of-sample", json=OOS_BODY).json()
+    r = engine_result(oos_db)
+    assert [(g["short"], g["long"]) for g in body["grid"]] == [(g.short, g.long) for g in r.grid]
+    assert body["best"] == {"short": r.best.short, "long": r.best.long}
+    assert body["in_sample"]["metrics"]["final_equity"] == r.best.metrics.final_equity
+    assert (
+        body["out_of_sample"]["metrics"]["final_equity"]
+        == r.out_of_sample.result.metrics.final_equity
+    )
+    assert body["out_of_sample"]["metrics"]["sharpe"] == r.out_of_sample.result.metrics.sharpe
+    assert (body["in_sample"]["short"], body["out_of_sample"]["long"]) == (
+        r.best.short,
+        r.best.long,
+    )
+    assert body["warnings"] == r.warnings and body["overfit_warning"] == bool(r.warnings)
+    assert (
+        body["grid_median_sharpe"] == r.grid_median_sharpe and body["sharpe_drop"] == r.sharpe_drop
+    )
+    assert (body["in_sample"]["start"], body["out_of_sample"]["end"]) == (
+        "2023-01-01",
+        "2025-01-01",
+    )
+
+
+def test_out_of_sample_endpoint_and_cli_agree(oos_client, oos_db, capsys):
+    from test_out_of_sample_cli import cli as oos_cli
+
+    assert oos_cli.main(["X.NS", "--db", str(oos_db), "--offline", "--sizing", "fixed"]) == 0
+    printed = capsys.readouterr().out
+    body = oos_client.post("/api/out-of-sample", json=OOS_BODY).json()
+    assert (
+        f"The chosen pair {body['best']['short']}/{body['best']['long']}, side by side" in printed
+    )
+    assert f"{body['in_sample']['metrics']['final_equity']:,.2f}" in printed
+    assert f"{body['out_of_sample']['metrics']['final_equity']:,.2f}" in printed
+    assert f"drop {body['sharpe_drop']:.2f}" in printed
+    assert ("WARNING: possible overfitting" in printed) == body["overfit_warning"]
+
+
+def test_out_of_sample_defaults_are_the_documented_grid(oos_client):
+    cfg = oos_client.post("/api/out-of-sample", json=OOS_BODY).json()["config"]
+    assert (cfg["shorts"], cfg["longs"]) == ([5, 10, 20], [30, 50, 100])
+    assert (cfg["max_positions"], cfg["offline"]) == (3, True)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"test_start": "2023-06-01"},  # overlaps the training period
+        {"train_start": "2024-01-01"},  # training ends before it starts
+        {"test_end": "2024-01-01"},
+        {"shorts": []},
+        {"longs": []},
+        {"shorts": [0, 5]},
+        {"shorts": ["five"]},
+        {"shorts": [40], "longs": [30]},  # no valid pair
+        {"test_start": "2031-01-01", "test_end": "2032-01-01"},  # no data there
+        {"symbols": []},
+        {"cash": -1},
+        {"train_start": "not a date"},
+    ],
+)
+def test_out_of_sample_bad_input_is_a_400_with_a_message(oos_client, change):
+    r = oos_client.post("/api/out-of-sample", json={**OOS_BODY, **change})
+    assert r.status_code == 400 and isinstance(r.json()["detail"], str) and r.json()["detail"]
+
+
+def test_out_of_sample_overlap_message_names_the_rule(oos_client):
+    r = oos_client.post("/api/out-of-sample", json={**OOS_BODY, "test_start": "2023-06-01"})
+    assert "no overlap" in r.json()["detail"]

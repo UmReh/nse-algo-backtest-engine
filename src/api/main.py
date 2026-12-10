@@ -9,6 +9,8 @@ The database is data/market.db unless the ALGO_DB environment variable says othe
 """
 
 import os
+from dataclasses import replace
+from datetime import date
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -22,35 +24,39 @@ from api.models import (
     DataQualityResponse,
     DatedValue,
     EquityPoint,
+    GridRowOut,
     IngestRequest,
     IngestResponse,
     IssueOut,
     MetricsOut,
+    OutOfSampleRequest,
+    OutOfSampleResponse,
+    PeriodOut,
     RiskEventsOut,
+    RunSettings,
     SymbolChartOut,
     SymbolOut,
     SymbolRowOut,
     TradeOut,
+    WindowPairOut,
     check_symbol,
 )
 from engine.chart_data import build_chart_data
 from engine.data.catalog import list_symbols, load_symbol_bars
 from engine.data.ingest import ingest
 from engine.data.quality import check_bars
-from engine.runner import RunConfig, RunError, run_config
+from engine.out_of_sample import OOSConfig, Window, run_out_of_sample
+from engine.runner import RunConfig, RunError, RunOutput, run_config
 from engine.summary import summarize
 
 DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]  # the Vite dev server
 
 
-def to_config(req: BacktestRequest, db: str) -> RunConfig:
-    """Percent inputs become the fractions the engine uses; 0 means the limit is off."""
+def base_config(req: RunSettings, db: str) -> RunConfig:
+    """The settings shared by every kind of run. Percent inputs become the fractions the engine uses;
+    0 means the limit is off. Dates and windows are filled in by the caller."""
     return RunConfig(
         symbols=tuple(req.symbols),
-        start=req.start.isoformat(),
-        end=req.end.isoformat(),
-        short=req.short,
-        long=req.long,
         cash=req.cash,
         sizing=req.sizing,
         use_stops=req.stops,
@@ -62,6 +68,27 @@ def to_config(req: BacktestRequest, db: str) -> RunConfig:
         kill_switch=req.kill_switch_pct / 100,
         db=db,
         offline=req.offline,
+    )
+
+
+def to_config(req: BacktestRequest, db: str) -> RunConfig:
+    return replace(
+        base_config(req, db),
+        start=req.start.isoformat(),
+        end=req.end.isoformat(),
+        short=req.short,
+        long=req.long,
+    )
+
+
+def period(out: RunOutput, short: int, long: int, buy_and_hold: float) -> PeriodOut:
+    return PeriodOut(
+        start=date.fromisoformat(out.config.start),
+        end=date.fromisoformat(out.config.end),
+        short=short,
+        long=long,
+        metrics=MetricsOut.model_validate(out.result.metrics),
+        buy_and_hold=buy_and_hold,
     )
 
 
@@ -157,6 +184,39 @@ def create_app(db_path: str | None = None) -> FastAPI:
                 sym: [IssueOut.model_validate(i) for i in iss] for sym, iss in out.warnings.items()
             },
             downloaded=out.downloaded,
+        )
+
+    @app.post("/api/out-of-sample", response_model=OutOfSampleResponse)
+    def out_of_sample(req: OutOfSampleRequest):
+        r = run_out_of_sample(
+            OOSConfig(
+                base=base_config(req, db),
+                train=Window(req.train_start.isoformat(), req.train_end.isoformat()),
+                test=Window(req.test_start.isoformat(), req.test_end.isoformat()),
+                shorts=tuple(req.shorts),
+                longs=tuple(req.longs),
+            )
+        )  # a RunError (overlap, no data, no valid pair, download failure) becomes a 400 above
+        return OutOfSampleResponse(
+            config=req,
+            grid=[
+                GridRowOut(
+                    short=g.short,
+                    long=g.long,
+                    metrics=MetricsOut.model_validate(g.metrics),
+                    buy_and_hold=g.buy_and_hold,
+                )
+                for g in r.grid
+            ],
+            best=WindowPairOut(short=r.best.short, long=r.best.long),
+            in_sample=period(r.in_sample, r.best.short, r.best.long, r.best.buy_and_hold),
+            out_of_sample=period(
+                r.out_of_sample, r.best.short, r.best.long, r.out_of_sample_buy_and_hold
+            ),
+            grid_median_sharpe=r.grid_median_sharpe,
+            sharpe_drop=r.sharpe_drop,
+            overfit_warning=bool(r.warnings),
+            warnings=r.warnings,
         )
 
     return app

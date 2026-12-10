@@ -1071,3 +1071,75 @@ if chart_out:
     print(
         "lightweight-charts and the equity and drawdown with Recharts (open http://localhost:5173 after starting both)."
     )
+
+title("Chunk 21: out-of-sample check (choose on one period, test on a later one)")
+import math
+import tempfile
+
+from engine.data.ingest import ingest as demo_ingest
+from engine.out_of_sample import OOSConfig, Window, run_out_of_sample
+
+print(
+    "A) The leak test, with a synthetic two-year price path (so you can see the logic, not market luck)"
+)
+
+
+def synthetic_db(closes):
+    path = Path(tempfile.mkdtemp()) / "oos_demo.db"
+    idx = pd.date_range("2023-01-01", periods=len(closes))
+    frame_ = pd.DataFrame({"open": closes, "high": [c + 1 for c in closes], "low": [c - 1 for c in closes],
+                           "close": closes, "volume": 100}, index=idx)  # fmt: skip
+    demo_ingest("X.NS", "2023-01-01", "2030-01-01", path, fetch=lambda *a: frame_)
+    return path
+
+
+train_year = [100 + 12 * math.sin(i / 12) + 8 * math.sin(i / 37) + 0.03 * i for i in range(365)]
+real_test_year = [
+    100 + 12 * math.sin(i / 12) + 8 * math.sin(i / 37) + 0.03 * i for i in range(365, 730)
+]
+scrambled_test_year = [
+    150 + 12 * math.sin(i / 3) for i in range(365)
+]  # a very different second year
+setup_logging(level=logging.CRITICAL)
+
+
+def oos_for(test_year):
+    cfg = OOSConfig(RunConfig(symbols=("X.NS",), sizing="fixed", db=str(synthetic_db(train_year + test_year)), offline=True),
+                    Window("2023-01-01", "2024-01-01"), Window("2024-01-01", "2025-01-01"))  # fmt: skip
+    return run_out_of_sample(cfg)
+
+
+a, b = oos_for(real_test_year), oos_for(scrambled_test_year)
+print(
+    f"  same training year, two different test years -> chosen pair: {a.best.short}/{a.best.long} and {b.best.short}/{b.best.long}"
+)
+print(
+    f"  in-sample Sharpe of the chosen pair:  {a.best.metrics.sharpe:.2f} and {b.best.metrics.sharpe:.2f}  (identical: the test year cannot reach it)"
+)
+print(
+    f"  out-of-sample Sharpe:                 {a.out_of_sample.result.metrics.sharpe:.2f} and {b.out_of_sample.result.metrics.sharpe:.2f}  (this is what changed)"
+)
+
+print("\nB) Real data, one stock: RELIANCE.NS, choose on 2023, test on 2024")
+if "RELIANCE.NS" in stored:
+    r = run_out_of_sample(OOSConfig(RunConfig(symbols=("RELIANCE.NS",), db=DB, offline=True),
+                                    Window("2023-01-01", "2024-01-01"), Window("2024-01-01", "2025-01-01")))  # fmt: skip
+    print(
+        "  grid (best first): "
+        + ", ".join(f"{g.short}/{g.long} ({g.metrics.sharpe:.2f})" for g in r.grid[:4])
+        + ", ..."
+    )
+    print(
+        f"  chosen {r.best.short}/{r.best.long}: in-sample Sharpe {r.best.metrics.sharpe:.2f} on {r.best.metrics.num_trades} closed trade(s),"
+        f" out-of-sample {r.out_of_sample.result.metrics.sharpe:.2f}"
+    )
+    print(
+        f"  median in-sample Sharpe of the grid {r.grid_median_sharpe:.2f}; warnings: {len(r.warnings)}"
+    )
+    for w in r.warnings:
+        print("   -", w[:110])
+    print(
+        "  Run it yourself: .venv/Scripts/python scripts/out_of_sample.py RELIANCE.NS   (or the Out-of-sample tab in the panel)"
+    )
+else:
+    print("  (run scripts/out_of_sample.py RELIANCE.NS once to download 2023)")

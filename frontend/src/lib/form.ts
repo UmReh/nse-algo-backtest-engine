@@ -1,6 +1,6 @@
 // Form defaults (the same as the API's) and small input helpers. No calculations.
 
-import type { BacktestRequest } from "./types";
+import type { BacktestRequest, RunSettings } from "./types";
 
 export const DEFAULT_REQUEST: BacktestRequest = {
   symbols: ["RELIANCE.NS"],
@@ -26,3 +26,29 @@ export function parseSymbols(text: string): string[] {
 }
 
 export const joinSymbols = (symbols: string[]): string => symbols.join(", ");
+
+/** The out-of-sample windows and grids (the same defaults as the API). */
+export const DEFAULT_OOS = {
+  train_start: "2023-01-01",
+  train_end: "2024-01-01",
+  test_start: "2024-01-01",
+  test_end: "2025-01-01",
+  shorts: [5, 10, 20],
+  longs: [30, 50, 100],
+};
+
+/** "5, 10 20" -> [5, 10, 20]: whole numbers of at least 1, in the order given, without repeats. */
+export function parseIntList(text: string): number[] {
+  const numbers = text
+    .split(/[\s,;]+/)
+    .filter((s) => /^\d+$/.test(s))
+    .map(Number)
+    .filter((n) => n >= 1);
+  return [...new Set(numbers)];
+}
+
+/** The part of the form that says how to run (everything except the dates and the MA windows). */
+export function settingsOf(form: BacktestRequest): RunSettings {
+  const { start: _start, end: _end, short: _short, long: _long, ...settings } = form;
+  return settings;
+}

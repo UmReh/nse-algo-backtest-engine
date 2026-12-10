@@ -31,11 +31,9 @@ class SymbolsMixin(BaseModel):
         return [check_symbol(s) for s in symbols]
 
 
-class BacktestRequest(SymbolsMixin):
-    start: date
-    end: date  # exclusive
-    short: int = Field(10, ge=1, description="short moving-average window")
-    long: int = Field(30, ge=2, description="long moving-average window")
+class RunSettings(SymbolsMixin):
+    """Everything about HOW to run, shared by a backtest and an out-of-sample check."""
+
     cash: float = Field(100_000.0, gt=0)
     sizing: Literal["fixed", "risk"] = "risk"
     stops: bool = True
@@ -53,12 +51,49 @@ class BacktestRequest(SymbolsMixin):
     )
     offline: bool = Field(True, description="use stored data only; False downloads first")
 
+
+class BacktestRequest(RunSettings):
+    start: date
+    end: date  # exclusive
+    short: int = Field(10, ge=1, description="short moving-average window")
+    long: int = Field(30, ge=2, description="long moving-average window")
+
     @model_validator(mode="after")
     def consistent(self) -> "BacktestRequest":
         if self.start >= self.end:
             raise ValueError("start must be before end")
         if self.short >= self.long:
             raise ValueError("short window must be smaller than long window")
+        return self
+
+
+class OutOfSampleRequest(RunSettings):
+    train_start: date
+    train_end: date  # exclusive
+    test_start: date
+    test_end: date  # exclusive
+    shorts: list[int] = Field(
+        [5, 10, 20], min_length=1, max_length=10, description="short windows to try"
+    )
+    longs: list[int] = Field(
+        [30, 50, 100], min_length=1, max_length=10, description="long windows to try"
+    )
+
+    @field_validator("shorts", "longs")
+    @classmethod
+    def positive_windows(cls, windows: list[int]) -> list[int]:
+        if any(w < 1 for w in windows):
+            raise ValueError("windows must be whole numbers of at least 1")
+        return windows
+
+    @model_validator(mode="after")
+    def ordered_windows(self) -> "OutOfSampleRequest":
+        if self.train_start >= self.train_end or self.test_start >= self.test_end:
+            raise ValueError("each period must start before it ends")
+        if self.test_start < self.train_end:
+            raise ValueError(
+                "the test period must start on or after the end of the training period (no overlap)"
+            )
         return self
 
 
@@ -189,6 +224,39 @@ class BacktestResponse(BaseModel):
     chart: ChartOut
     warnings: dict[str, list[IssueOut]]
     downloaded: dict[str, int]
+
+
+class WindowPairOut(BaseModel):
+    short: int
+    long: int
+
+
+class GridRowOut(BaseModel):
+    short: int
+    long: int
+    metrics: MetricsOut
+    buy_and_hold: float
+
+
+class PeriodOut(BaseModel):
+    start: date
+    end: date
+    short: int
+    long: int
+    metrics: MetricsOut
+    buy_and_hold: float  # equal-weight buy and hold over the same period
+
+
+class OutOfSampleResponse(BaseModel):
+    config: OutOfSampleRequest
+    grid: list[GridRowOut]  # ranked on the training period, best first
+    best: WindowPairOut
+    in_sample: PeriodOut
+    out_of_sample: PeriodOut
+    grid_median_sharpe: float
+    sharpe_drop: float
+    overfit_warning: bool
+    warnings: list[str]
 
 
 class SymbolOut(FromEngine):

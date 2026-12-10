@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { ApiError, createApi, type Api } from "./lib/api";
-import { DEFAULT_REQUEST, joinSymbols, parseSymbols } from "./lib/form";
-import type { BacktestRequest, BacktestResponse, SymbolInfo } from "./lib/types";
+import { DEFAULT_OOS, DEFAULT_REQUEST, joinSymbols, parseIntList, parseSymbols, settingsOf } from "./lib/form";
+import type { BacktestRequest, BacktestResponse, OutOfSampleResponse, SymbolInfo } from "./lib/types";
+import { OutOfSamplePanel, oosGridText, type OosForm } from "./components/OutOfSamplePanel";
+import { OutOfSampleView } from "./components/OutOfSampleView";
 import { Results } from "./components/Results";
 import { Sidebar } from "./components/Sidebar";
 
 const defaultApi = createApi();
+type Tab = "backtest" | "oos";
 const messageOf = (e: unknown): string => (e instanceof ApiError ? e.message : "Something unexpected went wrong.");
 
 export function App({ api = defaultApi }: { api?: Api }) {
@@ -17,6 +20,14 @@ export function App({ api = defaultApi }: { api?: Api }) {
   const [result, setResult] = useState<BacktestResponse | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [tab, setTab] = useState<Tab>("backtest");
+  const [oosForm, setOosForm] = useState<OosForm>({
+    ...DEFAULT_OOS,
+    shorts: oosGridText(DEFAULT_OOS.shorts),
+    longs: oosGridText(DEFAULT_OOS.longs),
+  });
+  const [oosResult, setOosResult] = useState<OutOfSampleResponse | null>(null);
+  const [oosLoading, setOosLoading] = useState(false);
 
   const refreshStored = () => api.symbols().then(setStored).catch((e: unknown) => setNote(messageOf(e)));
   useEffect(() => {
@@ -40,7 +51,35 @@ export function App({ api = defaultApi }: { api?: Api }) {
     }
   };
 
-  const download = async () => {
+  const runOos = async () => {
+    const symbols = parseSymbols(symbolText);
+    if (symbols.length === 0) {
+      setError("Enter at least one symbol.");
+      return;
+    }
+    setOosLoading(true);
+    setError("");
+    try {
+      setOosResult(
+        await api.outOfSample({
+          ...settingsOf(form),
+          symbols,
+          train_start: oosForm.train_start,
+          train_end: oosForm.train_end,
+          test_start: oosForm.test_start,
+          test_end: oosForm.test_end,
+          shorts: parseIntList(oosForm.shorts),
+          longs: parseIntList(oosForm.longs),
+        }),
+      );
+    } catch (e) {
+      setError(messageOf(e));
+    } finally {
+      setOosLoading(false);
+    }
+  };
+
+  const download = async (start = form.start, end = form.end) => {
     const symbols = parseSymbols(symbolText);
     if (symbols.length === 0) {
       setError("Enter at least one symbol.");
@@ -49,7 +88,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
     setDownloading(true);
     setError("");
     try {
-      const out = await api.ingest({ symbols, start: form.start, end: form.end });
+      const out = await api.ingest({ symbols, start, end });
       setNote(`Stored: ${Object.entries(out.rows_added).map(([s, n]) => `${s} ${n} new rows`).join(", ")}.`);
       await refreshStored();
     } catch (e) {
@@ -73,23 +112,63 @@ export function App({ api = defaultApi }: { api?: Api }) {
         onDownload={() => void download()}
       />
       <main className="flex-1 space-y-6 p-6 lg:p-10">
+        <nav className="flex gap-2" role="tablist" aria-label="Views">
+          {(
+            [
+              ["backtest", "Backtest"],
+              ["oos", "Out-of-sample"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => setTab(id)}
+              className={`rounded-full px-4 py-1.5 text-sm font-medium ring-1 ${
+                tab === id ? "bg-forest-800 text-ivory-50 ring-forest-800" : "bg-white text-ink-700 ring-ivory-300 hover:bg-ivory-100"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
         {error ? (
           <div role="alert" className="rounded-xl border border-loss/40 bg-loss/10 px-4 py-3 text-sm text-loss">
             {error}
           </div>
         ) : null}
         {note ? <div className="rounded-xl bg-forest-50 px-4 py-3 text-sm text-forest-800">{note}</div> : null}
-        {loading ? (
-          <div className="card text-sm text-ink-500" role="status">Running the backtest…</div>
-        ) : result ? (
-          <Results data={result} />
+        {tab === "backtest" ? (
+          loading ? (
+            <div className="card text-sm text-ink-500" role="status">Running the backtest…</div>
+          ) : result ? (
+            <Results data={result} />
+          ) : (
+            <div className="card">
+              <h2 className="mb-1 text-2xl">Ready when you are</h2>
+              <p className="text-sm text-ink-500">
+                Choose symbols and settings on the left, then press Run backtest. The panel only displays what the engine returns.
+              </p>
+            </div>
+          )
         ) : (
-          <div className="card">
-            <h2 className="mb-1 text-2xl">Ready when you are</h2>
-            <p className="text-sm text-ink-500">
-              Choose symbols and settings on the left, then press Run backtest. The panel only displays what the engine returns.
-            </p>
-          </div>
+          <>
+            <OutOfSamplePanel
+              form={oosForm}
+              symbols={parseSymbols(symbolText)}
+              loading={oosLoading}
+              downloading={downloading}
+              onForm={(patch) => setOosForm((f) => ({ ...f, ...patch }))}
+              onRun={() => void runOos()}
+              onDownload={() => void download(oosForm.train_start, oosForm.test_end)}
+            />
+            {oosLoading ? (
+              <div className="card text-sm text-ink-500" role="status">Running the grid on the training period, then the test…</div>
+            ) : oosResult ? (
+              <OutOfSampleView data={oosResult} />
+            ) : null}
+          </>
         )}
       </main>
     </div>

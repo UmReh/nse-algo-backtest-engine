@@ -84,3 +84,27 @@ describe("api client", () => {
     expect(err.message).toContain("uvicorn");
   });
 });
+
+describe("out-of-sample call", () => {
+  const body = {
+    ...DEFAULT_REQUEST, train_start: "2023-01-01", train_end: "2024-01-01", test_start: "2024-01-01",
+    test_end: "2025-01-01", shorts: [5, 10], longs: [30],
+  };
+
+  it("posts the request to /api/out-of-sample and returns the parsed response", async () => {
+    const { fetch, calls } = fake(200, { best: { short: 5, long: 30 }, warnings: [] });
+    const out = await createApi(fetch).outOfSample(body);
+    expect(out.best).toEqual({ short: 5, long: 30 });
+    expect(calls[0]?.url).toBe("/api/out-of-sample");
+    expect(calls[0]?.init?.method).toBe("POST");
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual(body);
+  });
+
+  it("surfaces the API's sentence when the windows overlap", async () => {
+    const detail = "the test period must start on or after the end of the training period (no overlap)";
+    const { fetch } = fake(400, { detail });
+    const err = (await createApi(fetch).outOfSample(body).catch((e: unknown) => e)) as ApiError;
+    expect(err.status).toBe(400);
+    expect(err.message).toBe(detail);
+  });
+});

@@ -10,7 +10,9 @@ import { Sidebar, type SidebarProps } from "../src/components/Sidebar";
 import { TradesTable } from "../src/components/TradesTable";
 import type { Api } from "../src/lib/api";
 import { DEFAULT_REQUEST } from "../src/lib/form";
-import { sample } from "./fixtures";
+import { OutOfSamplePanel, type OosForm } from "../src/components/OutOfSamplePanel";
+import { OutOfSampleView } from "../src/components/OutOfSampleView";
+import { oosSample, sample } from "./fixtures";
 
 // React inserts <!-- --> between adjacent text nodes; remove them so the assertions read like the screen
 const render = (element: ReactElement): string => renderToString(element).replace(/<!-- -->/g, "");
@@ -155,5 +157,89 @@ describe("app shell", () => {
     expect(html).toContain("Ready when you are");
     expect(html).toContain("Run backtest");
     expect(html).not.toContain('role="alert"');
+  });
+});
+
+describe("out-of-sample view", () => {
+  const html = render(<OutOfSampleView data={oosSample} />);
+
+  it("puts the in-sample and out-of-sample results side by side with the exact numbers", () => {
+    expect(html).toContain("In-sample against out-of-sample");
+    expect(html).toContain("₹1,04,190.00"); // 100,000 x (1 + 4.19%)
+    expect(html).toContain("+4.19%");
+    expect(html).toContain("-2.12%");
+    expect(html).toContain("1.76");
+    expect(html).toContain("-1.13");
+    expect(html).toContain("(drop 2.89)");
+    expect(html).toContain("pair 5/50");
+  });
+
+  it("shows the overfitting warning with each reason when the API raised one", () => {
+    expect(html).toContain("Possible overfitting");
+    expect(html).toContain("Sharpe fell from 1.76 in-sample");
+    expect(html).toContain("lost 2.12% out-of-sample");
+    expect(html).not.toContain("No overfitting warning");
+  });
+
+  it("says plainly when there is no warning", () => {
+    const quiet = render(<OutOfSampleView data={{ ...oosSample, overfit_warning: false, warnings: [] }} />);
+    expect(quiet).toContain("No overfitting warning");
+    expect(quiet).not.toContain("Possible overfitting");
+  });
+
+  it("ranks the grid, highlights the chosen pair once and explains the median", () => {
+    expect(html).toContain("Grid on the training period");
+    expect((html.match(/>chosen</g) ?? []).length).toBe(1);
+    const rows = html.split("<tr").slice(2); // skip the header row
+    const marked = rows.filter((r) => r.includes(">chosen<"));
+    expect(marked).toHaveLength(1);
+    expect(marked[0]).toContain("5 / 50"); // the badge is on the pair the API chose, not on some other row
+    expect(rows.find((r) => r.includes("5 / 30"))).not.toContain(">chosen<");
+    expect(html.indexOf("5 / 50")).toBeLessThan(html.indexOf("10 / 30"));
+    expect(html).toContain("Median Sharpe of the 3 pairs: 1.56");
+    expect(html).toContain("flatters it");
+  });
+
+  it("is honest about the limitation", () => {
+    expect(html).toContain("one sample");
+  });
+});
+
+describe("out-of-sample form", () => {
+  const form: OosForm = {
+    train_start: "2023-01-01", train_end: "2024-01-01", test_start: "2024-01-01", test_end: "2025-01-01",
+    shorts: "5, 10, 20", longs: "30, 50, 100",
+  };
+  const props = { form, symbols: ["RELIANCE.NS"], loading: false, downloading: false, onForm: noop, onRun: noop, onDownload: noop };
+
+  it("has a control for every window and grid and says how the grids were read", () => {
+    const html = render(<OutOfSamplePanel {...props} />);
+    for (const label of ["Training start", "Training end (exclusive)", "Test start", "Test end (exclusive)", "Short windows", "Long windows", "Run out-of-sample check"]) {
+      expect(html, label).toContain(label);
+    }
+    expect(html).toContain("3 value(s): 5, 10, 20");
+    expect(html).toContain("RELIANCE.NS");
+  });
+
+  it("shows progress and disables the run button while the grid runs", () => {
+    const html = render(<OutOfSamplePanel {...props} loading />);
+    expect(html).toContain("Running the grid…");
+    expect(html).toContain('aria-busy="true"');
+  });
+
+  it("shows how many values were understood when the text is odd", () => {
+    expect(render(<OutOfSamplePanel {...props} form={{ ...form, shorts: "x, y" }} />)).toContain("0 value(s): none");
+  });
+});
+
+describe("tabs", () => {
+  it("offers the backtest view and the out-of-sample view, starting on the backtest", () => {
+    const api = { symbols: async () => [], backtest: async () => sample } as unknown as Api;
+    const html = render(<App api={api} />);
+    expect(html).toContain(">Backtest<");
+    expect(html).toContain(">Out-of-sample<");
+    expect(html).toMatch(/aria-selected="true"[^>]*>Backtest</);
+    expect(html).toContain("Ready when you are");
+    expect(html).not.toContain("Out-of-sample check");
   });
 });

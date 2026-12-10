@@ -74,3 +74,32 @@ export const sample: BacktestResponse = {
   },
   downloaded: { A: 12 },
 };
+
+import type { GridRow, OutOfSampleResponse } from "../src/lib/types";
+
+const gridMetrics = (sharpe: number, ret: number, trades: number) => ({
+  final_equity: 100000 * (1 + ret), total_return: ret, max_drawdown: 0.0175, sharpe, win_rate: 1,
+  num_trades: trades, pct_bars_invested: 0.5, avg_equity_invested: 0.03,
+});
+const gridRow = (short: number, long: number, sharpe: number, ret: number, trades: number): GridRow => ({
+  short, long, metrics: gridMetrics(sharpe, ret, trades), buy_and_hold: 0.0872,
+});
+
+export const oosSample: OutOfSampleResponse = {
+  config: {
+    ...request, // the shared run settings
+    train_start: "2023-01-01", train_end: "2024-01-01", test_start: "2024-01-01", test_end: "2025-01-01",
+    shorts: [5, 10], longs: [30, 50],
+  },
+  grid: [gridRow(5, 50, 1.76, 0.0419, 1), gridRow(10, 30, 1.67, 0.0432, 2), gridRow(5, 30, 1.56, 0.0396, 3)],
+  best: { short: 5, long: 50 },
+  in_sample: { start: "2023-01-01", end: "2024-01-01", short: 5, long: 50, metrics: gridMetrics(1.76, 0.0419, 1), buy_and_hold: 0.0872 },
+  out_of_sample: { start: "2024-01-01", end: "2025-01-01", short: 5, long: 50, metrics: { ...gridMetrics(-1.13, -0.0212, 4), win_rate: 0.25 }, buy_and_hold: -0.0615 },
+  grid_median_sharpe: 1.56,
+  sharpe_drop: 2.89,
+  overfit_warning: true,
+  warnings: [
+    "Sharpe fell from 1.76 in-sample to -1.13 out-of-sample (a drop of 2.89): the in-sample result was probably luck or overfitting",
+    "the pair made 4.19% in-sample but lost 2.12% out-of-sample",
+  ],
+};
