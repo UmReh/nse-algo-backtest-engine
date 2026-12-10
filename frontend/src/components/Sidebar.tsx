@@ -25,16 +25,18 @@ export function Sidebar(p: SidebarProps) {
     p.onSymbolText(joinSymbols(next));
   };
   return (
-    <aside className="flex flex-col border-ivory-300 bg-ivory-50 p-6 lg:sticky lg:top-0 lg:h-screen lg:w-[22rem] lg:shrink-0 lg:overflow-y-auto lg:border-r">
+    <aside className="flex flex-col border-ivory-300 bg-ivory-50 px-6 pt-6 lg:sticky lg:top-0 lg:h-screen lg:w-[22rem] lg:shrink-0 lg:overflow-y-auto lg:border-r">
       <h1 className="text-3xl font-medium">Algo engine</h1>
       <p className="mb-5 text-sm text-ink-500">Backtest a moving-average strategy on stored NSE data.</p>
       <form
-        className="flex flex-1 flex-col gap-4"
+        className="flex flex-1 flex-col"
         onSubmit={(e) => {
           e.preventDefault();
           p.onRun();
         }}
       >
+        {/* pb-28 = the footer's height (h-24, 6rem) + 1rem, so the last field ends clear of it */}
+        <div className="flex flex-1 flex-col gap-4 pb-28">
         <Group title="Data" defaultOpen>
           <Field label="Symbols" hint="Separate with commas or spaces.">
             <textarea
@@ -128,7 +130,10 @@ export function Sidebar(p: SidebarProps) {
           ) : null}
         </Group>
 
-        <div className="sticky bottom-0 z-10 -mx-6 -mb-6 mt-auto border-t border-ivory-300 bg-ivory-50 px-6 pb-4 pt-3">
+        </div>
+
+        {/* The footer overlays the padding above (-mt-24 = its own height), so it sticks to the bottom edge while the sections scroll under it. */}
+        <div className="sticky bottom-0 z-10 -mx-6 -mt-24 h-24 border-t border-[#E4DCCB] bg-ivory-50 px-6 pt-3 shadow-[0_-8px_14px_-8px_rgba(11,40,27,0.14)] before:pointer-events-none before:absolute before:inset-x-0 before:-top-7 before:h-6 before:bg-gradient-to-t before:from-ivory-50 before:to-transparent">
           <button
             type="submit"
             disabled={p.loading}

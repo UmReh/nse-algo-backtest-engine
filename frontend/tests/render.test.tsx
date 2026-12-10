@@ -434,6 +434,10 @@ describe("panel polish 2", () => {
   it("pins the Run button to the bottom of the sidebar, with the last run under it", () => {
     const idle = render(<Sidebar {...sidebarProps} />);
     expect(idle).toMatch(/sticky bottom-0[^"]*"><button type="submit"/);
+    // the footer is solid ivory with a 1px #E4DCCB top border and an upward shadow, and the sections leave room for it:
+    // padding 7rem = the footer's 6rem + 1rem, with the footer pulled up over that padding by its own height
+    expect(idle).toMatch(/sticky bottom-0[^"]*-mt-24 h-24 border-t border-\[#E4DCCB\] bg-ivory-50[^"]*shadow-\[0_-8px_14px_-8px/);
+    expect(idle).toContain("pb-28");
     expect(idle).toContain("Not run yet");
     expect(render(<Sidebar {...sidebarProps} lastRun="Last run: 14:05 · 1.2 s" />)).toContain("Last run: 14:05 · 1.2 s");
     expect(idle).toContain("1 Jan 2024 to 31 Dec 2024"); // stored-symbol tooltips use the same date style
