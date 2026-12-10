@@ -13,6 +13,7 @@ from engine.data.feed import DataFeed
 from engine.data.ingest import ingest
 from engine.data.quality import check_bars, load_bars
 from engine.events import MarketEvent, OrderEvent, Side
+from engine.strategy.ma_crossover import MACrossover
 
 symbol, start, end = (
     sys.argv[1:] + ["RELIANCE.NS", "2024-01-01", "2025-01-01"][len(sys.argv) - 1 :]
@@ -88,3 +89,21 @@ try:
     DataFeed(symbol, bad)
 except ValueError as e:
     print(f"corrupted data refused -> ValueError: {e}")
+
+title("Chunk 5: MA crossover strategy (10 / 30) over the real data")
+strat = MACrossover(10, 30)
+feed = DataFeed(symbol, df)
+sigs = []
+while (b := feed.next_bar()) is not None:
+    s = strat.on_bar(b)
+    if s is not None:
+        sigs.append(s)
+longs = sum(s.signal.value == "LONG" for s in sigs)
+print(f"{len(sigs)} signals over {len(df)} bars: {longs} LONG, {len(sigs) - longs} EXIT")
+print("\nIndependent check with pandas (the strategy never sees these numbers):")
+ma10, ma30 = df["close"].rolling(10).mean(), df["close"].rolling(30).mean()
+print(f"{'date':<12}{'signal':<7}{'MA10':>9}{'MA30':>9}")
+for s in sigs[:6]:
+    i = df.index[df["date"].dt.date == s.date][0]
+    print(f"{s.date!s:<12}{s.signal.value:<7}{ma10[i]:>9.2f}{ma30[i]:>9.2f}")
+print("(LONG rows: MA10 just rose above MA30; EXIT rows: just fell below.)")

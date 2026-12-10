@@ -111,3 +111,32 @@ silently skewing results. Limitation: one symbol, daily bars (multi-symbol is v1
 the feed's public attributes are exactly {symbol, has_next, next_bar} (the no-look-ahead test);
 `None` after the last bar, repeatedly; error-level bad data raises; warnings are allowed; empty
 data is a finished feed.
+
+## Chunk 5 — Strategy interface and MA crossover (`src/engine/strategy/`)
+
+**What I built:** An abstract `Strategy` with one method, `on_bar(bar) -> SignalEvent | None`, and
+`MACrossover(short, long)`: LONG when the short average crosses above the long one, EXIT when it
+crosses below. It keeps its own rolling window of closes and no position state.
+
+**Key concepts:** signal vs order (the strategy says *what*, not *how much*), crossover detection
+(state change, not state), warm-up period, look-ahead bias, strategy as a pluggable interface.
+
+**Design decision and trade-off:** Signals fire only on the cross bar, so there is no repeated LONG
+every day. The strategy does not know whether we hold shares: the portfolio owns that state, and an
+EXIT while flat is rejected downstream. Alternative: track position inside the strategy; rejected
+because two copies of the truth can disagree. It decides on today's close and the broker fills at
+the next open, so no look-ahead. Trade-off: if the short average is already above on the first
+readable day there is no signal until a real cross (it does not guess). Long-only, simple averages.
+
+**Likely interview questions:**
+- How do you detect a crossover? Compare the sign of (short avg - long avg) now with the previous
+  bar; a change from <=0 to >0 is an upward cross. Checking only "short > long" would fire daily.
+- Why does the strategy not know the position? Single source of truth in the portfolio; the same
+  strategy code can then run on paper data, and strategies stay simple and testable.
+- What are the weaknesses of MA crossover? Lagging, whipsaws in sideways markets (many small
+  losses), costs eat it up; it works only in trends.
+
+**How it is tested:** `tests/test_ma_crossover.py` uses a series worked out by hand (short=2,
+long=3): signals appear on exactly the cross bars; none during warm-up or on flat data; changing
+future prices does not change earlier signals (no look-ahead); repeated runs are identical; bad
+windows are rejected; the abstract interface cannot be instantiated.
