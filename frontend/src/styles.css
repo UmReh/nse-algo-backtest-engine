@@ -5,6 +5,27 @@
 body {
   @apply bg-ivory-100 font-sans tabular-nums text-ink-900 antialiased;
 }
+/* iOS Safari gives date inputs a native look with its own minimum width and centred text, so they
+   overflow narrow columns. Make them behave like the other fields. */
+@layer base {
+  input[type="date"] {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: 2.375rem; /* the height of the text and number inputs */
+  }
+  input[type="date"]::-webkit-date-and-time-value {
+    margin: 0;
+    text-align: left;
+  }
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    margin-left: auto;
+  }
+}
 .recharts-wrapper text {
   font-family: Inter, system-ui, sans-serif;
 }
