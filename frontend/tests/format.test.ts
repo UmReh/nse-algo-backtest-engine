@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   CSV_COLUMNS,
   money,
-  moneyCompact,
+  moneyCompact, moneyWhole, pointsVsBuyHold, lastRunText,
   percent,
   plainNumber,
   shortDate,
@@ -59,6 +59,8 @@ describe("number and date formatting", () => {
   it("shows dates the same for every viewer (UTC) and keeps unparseable text", () => {
     expect(shortDate("2024-04-05")).toBe("5 Apr 2024");
     expect(shortDate("2024-12-31")).toBe("31 Dec 2024");
+    expect(shortDate("2024-01-01")).toBe("1 Jan 2024");
+    expect(shortDate("2024-09-06")).toBe("6 Sep 2024"); // some browsers write "Sept"; this panel never does
     expect(shortDate("not a date")).toBe("not a date");
   });
 });
@@ -172,5 +174,26 @@ describe("typography and glossary", () => {
       expect(text).not.toContain("\n");
       expect(text.endsWith(".")).toBe(true);
     }
+  });
+});
+
+describe("round 2 formatting", () => {
+  it("writes whole rupees in Indian grouping for the equity axis", () => {
+    expect(moneyWhole(99900)).toBe("₹99,900");
+    expect(moneyWhole(101000)).toBe("₹1,01,000");
+    expect(moneyWhole(1250000)).toBe("₹12,50,000");
+    expect(moneyWhole(-0.2)).toBe("₹0");
+  });
+
+  it("states the gap to buy-and-hold in points, with the sign and the colour", () => {
+    expect(pointsVsBuyHold(-0.0265, -0.0615)).toEqual({ text: "+3.50 pts vs buy-and-hold", tone: "gain" });
+    expect(pointsVsBuyHold(-0.053, 0.0672)).toEqual({ text: "-12.02 pts vs buy-and-hold", tone: "loss" });
+    expect(pointsVsBuyHold(0.05, 0.05)).toEqual({ text: "0.00 pts vs buy-and-hold", tone: "flat" });
+    expect(pointsVsBuyHold(0.01368, -0.03).text).toBe("+4.37 pts vs buy-and-hold");
+  });
+
+  it("writes the last-run line with a zero-padded time and one decimal of seconds", () => {
+    expect(lastRunText(new Date(2024, 0, 5, 9, 7), 1234)).toBe("Last run: 09:07 · 1.2 s");
+    expect(lastRunText(new Date(2024, 0, 5, 14, 30), 40.4)).toBe("Last run: 14:30 · 40 ms");
   });
 });

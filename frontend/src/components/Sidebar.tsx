@@ -1,3 +1,4 @@
+import { shortDate } from "../lib/format";
 import { joinSymbols, parseSymbols } from "../lib/form";
 import type { BacktestRequest, SymbolInfo } from "../lib/types";
 import { Field, Group, NumberField, Toggle } from "./Fields";
@@ -12,6 +13,7 @@ export interface SidebarProps {
   onSymbolText: (text: string) => void;
   onRun: () => void;
   onDownload: () => void;
+  lastRun?: string; // "Last run: 14:05 · 1.2 s", empty before the first run
 }
 
 export function Sidebar(p: SidebarProps) {
@@ -23,17 +25,17 @@ export function Sidebar(p: SidebarProps) {
     p.onSymbolText(joinSymbols(next));
   };
   return (
-    <aside className="border-ivory-300 bg-ivory-50 p-6 lg:sticky lg:top-0 lg:h-screen lg:w-[22rem] lg:shrink-0 lg:overflow-y-auto lg:border-r">
+    <aside className="flex flex-col border-ivory-300 bg-ivory-50 p-6 lg:sticky lg:top-0 lg:h-screen lg:w-[22rem] lg:shrink-0 lg:overflow-y-auto lg:border-r">
       <h1 className="text-3xl font-medium">Algo engine</h1>
       <p className="mb-5 text-sm text-ink-500">Backtest a moving-average strategy on stored NSE data.</p>
       <form
-        className="space-y-5"
+        className="flex flex-1 flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
           p.onRun();
         }}
       >
-        <Group title="Data">
+        <Group title="Data" defaultOpen>
           <Field label="Symbols" hint="Separate with commas or spaces.">
             <textarea
               className="field-input"
@@ -49,7 +51,7 @@ export function Sidebar(p: SidebarProps) {
                   type="button"
                   key={s.symbol}
                   onClick={() => toggleSymbol(s.symbol)}
-                  title={`${s.rows} bars, ${s.first_date} to ${s.last_date}`}
+                  title={`${s.rows} bars, ${shortDate(s.first_date)} to ${shortDate(s.last_date)}`}
                   className={`rounded-full px-3 py-1 text-xs ring-1 ${
                     chosen.has(s.symbol)
                       ? "bg-forest-700 text-ivory-50 ring-forest-700"
@@ -85,7 +87,7 @@ export function Sidebar(p: SidebarProps) {
           </button>
         </Group>
 
-        <Group title="Strategy">
+        <Group title="Strategy" defaultOpen>
           <div className="grid grid-cols-2 gap-3">
             <NumberField label="Short window" value={p.form.short} min={1} step={1} onChange={(short) => p.onForm({ short })} />
             <NumberField label="Long window" value={p.form.long} min={2} step={1} onChange={(long) => p.onForm({ long })} />
@@ -126,14 +128,19 @@ export function Sidebar(p: SidebarProps) {
           ) : null}
         </Group>
 
-        <button
-          type="submit"
-          disabled={p.loading}
-          aria-busy={p.loading}
-          className="w-full rounded-xl bg-forest-800 px-4 py-3 text-sm font-semibold text-ivory-50 shadow-card hover:bg-forest-700 disabled:cursor-wait disabled:opacity-70"
-        >
-          {p.loading ? "Running…" : "Run backtest"}
-        </button>
+        <div className="sticky bottom-0 z-10 -mx-6 -mb-6 mt-auto border-t border-ivory-300 bg-ivory-50 px-6 pb-4 pt-3">
+          <button
+            type="submit"
+            disabled={p.loading}
+            aria-busy={p.loading}
+            className="w-full rounded-xl bg-forest-800 px-4 py-3 text-sm font-semibold text-ivory-50 shadow-card hover:bg-forest-700 disabled:cursor-wait disabled:opacity-70"
+          >
+            {p.loading ? "Running…" : "Run backtest"}
+          </button>
+          <p className="mt-2 text-center text-xs text-ink-500" aria-live="polite">
+            {p.lastRun || "Not run yet"}
+          </p>
+        </div>
       </form>
     </aside>
   );

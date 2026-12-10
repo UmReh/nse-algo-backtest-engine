@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  LEGEND_HINT, MARKER_COLORS, describeMarker, legendText, markerText, markersOn, toCandles, toMarkers,
+  LEGEND_HINT, MARKER_COLORS, axisLabel, niceTicks, describeMarker, legendText, markerText, markersOn, toCandles, toMarkers,
 } from "../src/lib/chart";
 import type { ChartMarker } from "../src/lib/types";
 
@@ -17,7 +17,7 @@ describe("chart mappers", () => {
 
   it("puts buys below the bar as green up-arrows and sells above it as down-arrows", () => {
     const [b] = toMarkers([buy]);
-    expect(b).toEqual({ time: "2024-01-22", position: "belowBar", shape: "arrowUp", color: MARKER_COLORS.entry, text: "BUY 200" });
+    expect(b).toEqual({ time: "2024-01-22", position: "belowBar", shape: "arrowUp", color: MARKER_COLORS.entry, text: "BUY ×200" });
     const [s] = toMarkers([stop]);
     expect(s).toMatchObject({ position: "aboveBar", shape: "arrowDown", color: MARKER_COLORS.stop, text: "STOP" });
   });
@@ -56,5 +56,33 @@ describe("hover legend", () => {
     expect(legendText(candle, [])).toBe("O 99.00  H 100.00  L 95.00  C 96.00");
     expect(legendText(candle, [stop])).toBe("O 99.00  H 100.00  L 95.00  C 96.00  ·  SELL 200 @ 95.95 (stop)");
     expect(legendText(candle, [buy, exit])).toContain("BUY 200 @ 100.00 (entry), SELL 200 @ 108.00 (signal)");
+  });
+});
+
+describe("chart labels", () => {
+  it("writes the time axis in the panel's date style, for string days and business-day objects", () => {
+    expect(axisLabel("2024-03-05", 0)).toBe("2024");
+    expect(axisLabel("2024-03-05", 1)).toBe("Mar");
+    expect(axisLabel("2024-09-06", 2)).toBe("6 Sep");
+    expect(axisLabel({ year: 2024, month: 11, day: 6 }, 2)).toBe("6 Nov");
+    expect(axisLabel(1700000000, 2)).toBe("");
+  });
+
+  it("keeps the marker colours apart: green buys, red stops, grey signal exits", () => {
+    expect(MARKER_COLORS.entry).toBe("#1f6b46");
+    expect(MARKER_COLORS.stop).toBe("#9b3d2e");
+    expect(MARKER_COLORS.signal).toBe("#8a948e");
+  });
+});
+
+describe("axis ticks", () => {
+  it("picks round, evenly spaced ticks that cover the data", () => {
+    expect(niceTicks(97350, 100328)).toEqual([97000, 98000, 99000, 100000, 101000]);
+    expect(niceTicks(0, 100)).toEqual([0, 50, 100]);
+    const t = niceTicks(94000, 102000);
+    expect(t[0]).toBeLessThanOrEqual(94000);
+    expect(t[t.length - 1]).toBeGreaterThanOrEqual(102000);
+    expect(new Set(t.slice(1).map((x, i) => x - (t[i] as number))).size).toBe(1); // even steps
+    expect(niceTicks(5, 5)).toEqual([5]);
   });
 });

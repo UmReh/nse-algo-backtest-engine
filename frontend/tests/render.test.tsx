@@ -95,20 +95,27 @@ describe("results view", () => {
 });
 
 describe("risk and data-quality panels", () => {
-  it("reports each risk event in words", () => {
+  it("shows each risk event as a status pill: amber with the count, green when nothing happened", () => {
     const html = render(<RiskEventsPanel risk={sample.risk} />);
-    expect(html).toContain("triggered on 1 day(s)");
-    expect(html).toContain("1 buy order(s) blocked");
+    expect(html).toContain("Triggered on 1 day(s)");
+    expect(html).toContain("23 Jan 2024; 1 buy order(s) blocked");
     expect(html).toContain("2 buy order(s) blocked");
     expect(html).toContain("3 buy order(s) resized or rejected");
-    expect(html).toContain("not triggered");
+    expect(html).toContain("1 cancelled");
+    expect((html.match(/bg-amber-50/g) ?? []).length).toBe(4);
+    expect((html.match(/bg-forest-50/g) ?? []).length).toBe(1); // only the kill switch is clean
+    expect(html).toContain("Not triggered");
+    const quiet = render(<RiskEventsPanel risk={{ ...sample.risk, daily_limit_days: [], daily_limit_blocked: 0, position_cap_blocked: 0, invested_cap_limited: 0, cancelled_entries: 0 }} />);
+    expect((quiet.match(/Not triggered/g) ?? []).length).toBe(5);
+    expect(quiet).not.toContain("bg-amber-50");
   });
 
   it("makes a tripped kill switch impossible to miss", () => {
     const risk = { ...sample.risk, killed: true, kill_reason: "equity 79.00 is over 20% below peak 100.00" };
     const html = render(<RiskEventsPanel risk={risk} />);
-    expect(html).toContain("ON: equity 79.00 is over 20% below peak 100.00");
-    expect(html).toContain("text-loss");
+    expect(html).toContain(">ON<");
+    expect(html).toContain("equity 79.00 is over 20% below peak 100.00");
+    expect(html).toContain("bg-loss/10");
   });
 
   it("groups warnings by symbol and says when there are none", () => {
@@ -116,7 +123,10 @@ describe("risk and data-quality panels", () => {
     expect(html).toContain("(2)");
     expect(html).toContain("close moved more than 20% in one day");
     expect(html).toContain("A 12 new rows");
-    expect(render(<WarningsPanel warnings={{ A: [] }} downloaded={{}} />)).toContain("No data-quality warnings.");
+    const clean = render(<WarningsPanel warnings={{ A: [] }} downloaded={{}} />);
+    expect(clean).toContain("No data-quality warnings.");
+    expect(clean).toContain("✓");
+    expect(html).not.toContain("✓");
   });
 });
 
@@ -363,5 +373,66 @@ describe("tooltip placement", () => {
     const html = render(<PerSymbolTable rows={sample.per_symbol} />);
     expect(html).toMatch(/<section class="card" aria-label="Per symbol">/);
     expect(html).toContain("overflow-x-auto");
+  });
+});
+
+describe("panel polish 2", () => {
+  const results = render(<Results data={sample} />);
+
+  it("writes every date as 1 Jan 2024, including the header", () => {
+    expect(results).toContain("1 Jan 2024 to 1 Mar 2024");
+    expect(results).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+  });
+
+  it("shows how the strategy compares with buy-and-hold, in points, on the Total return card", () => {
+    const cards = render(<MetricCards data={sample} />);
+    expect(cards).toContain("+4.37 pts vs buy-and-hold");
+    expect(cards).toMatch(/text-gain">\+4.37 pts/);
+    const behind = { ...sample, equal_weight_buy_and_hold: 0.2 };
+    expect(render(<MetricCards data={behind} />)).toMatch(/text-loss">-18.63 pts/);
+  });
+
+  it("right-aligns every numeric column, header and cells, with tabular figures", () => {
+    const trades = render(<TradesTable trades={sample.trades} fileName="t.csv" />);
+    const per = render(<PerSymbolTable rows={sample.per_symbol} />);
+    for (const h of ["Qty", "In", "Out", "Bars", "Net P&amp;L", "R"]) expect(trades).toMatch(new RegExp(`<th[^>]*text-right[^>]*>${h}`));
+    for (const h of ["Symbol", "Entry", "Exit", "Reason"]) expect(trades).toMatch(new RegExp(`<th[^>]*text-left[^>]*>${h}`));
+    for (const h of ["Trades", "Win rate", "Net P&amp;L", "Exposure", "Stop exits", "Buy and hold"]) expect(per).toMatch(new RegExp(`<th[^>]*text-right[^>]*>${h}`));
+    expect((trades.match(/text-right tabular-nums/g) ?? []).length).toBeGreaterThanOrEqual(2 * 6);
+    expect((per.match(/text-right tabular-nums/g) ?? []).length).toBeGreaterThanOrEqual(sample.per_symbol.length * 6);
+    expect(render(<OutOfSampleView data={oosSample} />)).toContain("text-right tabular-nums");
+  });
+
+  it("explains the equity chart's dashed line in rupees and keeps the TradingView attribution", () => {
+    expect(results).toContain("Dashed line: starting cash ₹1,00,000.00");
+    const chart = render(<PriceChart symbol="A" chart={sample.chart.symbols["A"] as SymbolChart} />);
+    expect(chart).toContain('href="https://www.tradingview.com/"');
+    expect(chart).toContain("Charts by TradingView");
+    expect(chart).toContain('rel="noopener noreferrer"');
+  });
+
+  it("makes the sidebar sections collapsible, with only Data and Strategy open at first", () => {
+    const side = render(<Sidebar {...sidebarProps} />);
+    const sections = [...side.matchAll(/<details([^>]*)>\s*<summary[^>]*>([^<]*)</g)];
+    expect(sections.map((m) => m[2])).toEqual(["Data", "Strategy", "Sizing and risk", "Portfolio limits", "Costs"]);
+    expect(sections.map((m) => m[1]?.includes("open"))).toEqual([true, true, false, false, false]);
+    expect(side).toContain("Short window"); // a collapsed section still keeps its fields in the form
+    expect(side).toContain("Kill switch (%)");
+  });
+
+  it("pins the Run button to the bottom of the sidebar, with the last run under it", () => {
+    const idle = render(<Sidebar {...sidebarProps} />);
+    expect(idle).toMatch(/sticky bottom-0[^"]*"><button type="submit"/);
+    expect(idle).toContain("Not run yet");
+    expect(render(<Sidebar {...sidebarProps} lastRun="Last run: 14:05 · 1.2 s" />)).toContain("Last run: 14:05 · 1.2 s");
+    expect(idle).toContain("1 Jan 2024 to 31 Dec 2024"); // stored-symbol tooltips use the same date style
+  });
+
+  it("shows a real empty state with three steps before the first run", () => {
+    const api = { symbols: async () => [], backtest: async () => sample } as unknown as Api;
+    const html = render(<App api={api} />);
+    expect(html).toContain("Ready when you are");
+    expect(html).toContain("Press Run backtest at the bottom of the sidebar.");
+    expect((html.match(/<li class="flex gap-3">/g) ?? []).length).toBe(3);
   });
 });

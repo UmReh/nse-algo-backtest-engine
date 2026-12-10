@@ -40,16 +40,36 @@ export const signedPercent = (fraction: number, digits = 2): string => {
   return text.startsWith("-") || text.startsWith("0.00") ? text : `+${text}`;
 };
 
-/** "2024-04-05" -> "5 Apr 2024" (UTC, so the viewer's time zone never shifts the day) */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "2024-04-05" -> "5 Apr 2024". Written out by hand (not Intl) so every browser says "Sep", never "Sept". */
 export function shortDate(iso: string): string {
   const d = new Date(`${iso}T00:00:00Z`);
   if (Number.isNaN(d.getTime())) return iso;
-  return new Intl.DateTimeFormat("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(d);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
+const rupeesWhole = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+
+/** Whole rupees in the Indian grouping, for chart axes: 101000 -> "₹1,01,000". */
+export const moneyWhole = (x: number): string => rupeesWhole.format(clean(x, 0));
+
+/**
+ * "+3.50 pts vs buy-and-hold": the gap between two returns the engine already gave us, in percentage
+ * points. Display only: no new metric, and the engine stays the one place anything is calculated.
+ */
+export function pointsVsBuyHold(totalReturn: number, buyAndHold: number): { text: string; tone: "gain" | "loss" | "flat" } {
+  const pts = clean((totalReturn - buyAndHold) * 100);
+  if (pts === 0) return { text: "0.00 pts vs buy-and-hold", tone: "flat" };
+  return { text: `${pts > 0 ? "+" : "-"}${Math.abs(pts).toFixed(2)} pts vs buy-and-hold`, tone: pts > 0 ? "gain" : "loss" };
+}
+
+/** "Last run: 14:05 · 1.2 s" (the viewer's local time). */
+export function lastRunText(at: Date, milliseconds: number): string {
+  const hh = String(at.getHours()).padStart(2, "0");
+  const mm = String(at.getMinutes()).padStart(2, "0");
+  const took = milliseconds < 1000 ? `${Math.round(milliseconds)} ms` : `${(milliseconds / 1000).toFixed(1)} s`;
+  return `Last run: ${hh}:${mm} · ${took}`;
 }
 
 /** The same columns, order and 2-decimal rule as the engine's own trade-log CSV. */

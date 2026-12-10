@@ -54,11 +54,17 @@ export function Toggle({ label, checked, onChange, hint }: {
   );
 }
 
-export function Group({ title, children }: { title: string; children: ReactNode }) {
+/** A collapsible form section: a native <details>, so it works with the keyboard and keeps its fields in the form. */
+export function Group({ title, children, defaultOpen = false }: { title: string; children: ReactNode; defaultOpen?: boolean }) {
   return (
-    <fieldset className="space-y-3 border-t border-ivory-300 pt-4">
-      <legend className="mb-1 font-serif text-lg font-medium text-forest-800">{title}</legend>
-      {children}
-    </fieldset>
+    <details open={defaultOpen} className="group/section border-t border-ivory-300 pt-3">
+      <summary className="flex cursor-pointer list-none items-center justify-between rounded-lg py-1 font-serif text-lg font-medium text-forest-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest-300 [&::-webkit-details-marker]:hidden">
+        {title}
+        <svg aria-hidden viewBox="0 0 12 12" className="h-3 w-3 text-ink-500 transition-transform group-open/section:rotate-180">
+          <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </summary>
+      <div className="mt-3 space-y-3 pb-1">{children}</div>
+    </details>
   );
 }

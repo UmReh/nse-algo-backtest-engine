@@ -5,6 +5,9 @@
 body {
   @apply bg-ivory-100 font-sans tabular-nums text-ink-900 antialiased;
 }
+.recharts-wrapper text {
+  font-family: Inter, system-ui, sans-serif;
+}
 h1, h2, h3 {
   @apply font-serif text-forest-900;
 }

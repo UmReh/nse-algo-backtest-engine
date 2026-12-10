@@ -82,7 +82,7 @@ export function OutOfSampleView({ data }: { data: OutOfSampleResponse }) {
           <thead className="text-xs uppercase tracking-wide text-ink-500">
             <tr>
               {["Rank", "Short / long", "Closed trades", "Return", "Sharpe", "Max drawdown", "Buy and hold"].map((h) => (
-                <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>
+                <th key={h} className={`whitespace-nowrap px-2 py-2 font-medium ${h === "Short / long" ? "text-left" : "text-right"}`}>{h}</th>
               ))}
             </tr>
           </thead>
@@ -91,16 +91,16 @@ export function OutOfSampleView({ data }: { data: OutOfSampleResponse }) {
               const chosen = g.short === data.best.short && g.long === data.best.long;
               return (
                 <tr key={`${g.short}-${g.long}`} className={`border-t border-ivory-200 ${chosen ? "bg-forest-50 font-medium" : ""}`}>
-                  <td className="whitespace-nowrap px-2 py-2">{i + 1}</td>
+                  <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">{i + 1}</td>
                   <td className="whitespace-nowrap px-2 py-2">
                     {g.short} / {g.long}
                     {chosen ? <span className="ml-2 rounded-full bg-forest-700 px-2 py-0.5 text-xs text-ivory-50">chosen</span> : null}
                   </td>
-                  <td className="whitespace-nowrap px-2 py-2">{g.metrics.num_trades}</td>
-                  <td className="whitespace-nowrap px-2 py-2">{signedPercent(g.metrics.total_return)}</td>
-                  <td className="whitespace-nowrap px-2 py-2">{plainNumber(g.metrics.sharpe)}</td>
-                  <td className="whitespace-nowrap px-2 py-2">{percent(g.metrics.max_drawdown)}</td>
-                  <td className="whitespace-nowrap px-2 py-2">{signedPercent(g.buy_and_hold)}</td>
+                  <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">{g.metrics.num_trades}</td>
+                  <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">{signedPercent(g.metrics.total_return)}</td>
+                  <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">{plainNumber(g.metrics.sharpe)}</td>
+                  <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">{percent(g.metrics.max_drawdown)}</td>
+                  <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums">{signedPercent(g.buy_and_hold)}</td>
                 </tr>
               );
             })}

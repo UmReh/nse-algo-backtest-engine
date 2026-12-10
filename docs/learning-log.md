@@ -1138,3 +1138,18 @@ flat, a select left disabled: all caught.
 - How did your stop-loss behave on the election-result crash? The open was above the stop, so there was no gap; the low went through the stop, so the stop triggered during the day and filled at the stop price less slippage. I do not assume I could sell at the low or the close. If the bar had opened below the stop, the fill would be at the open, which is worse, and the engine handles that case separately.
 
 **How it is tested:** this was an investigation, not new code; the existing tests for stop fills and gap handling already cover the two cases, and the independent rebuild above is the check.
+
+## Panel polish 2 (no trading-logic changes)
+
+**What I built:** readability work on the panel. Marker labels "BUY ×13" / "EXIT" / "STOP" (stop red, signal exit grey); an equity axis in Indian format (₹1,01,000) with a dashed line at starting cash; one date style everywhere ("1 Jan 2024"); "+3.50 pts vs buy-and-hold" on the Total return card; right-aligned numeric columns; risk events as status pills; collapsible sidebar sections with the Run button pinned and a "Last run" line; an empty state.
+
+**Key concepts:** presentation vs calculation (the points gap is the difference of two numbers the engine already returned, and the helper is tested); locale-independent date formatting (Intl gave "Sept" in some browsers, so months are written out); round axis ticks (step of 1, 2 or 5 times a power of ten); native `<details>` for accessible collapsing; the chart licence (the TradingView logo stays, plus a "Charts by TradingView" link).
+
+**Design decision and trade-off:** I tried pinning labels a fixed gap beyond each bar's high/low to avoid overlap, but labels landed on top of candles, so I kept the library's own above/below placement plus extra room at the top and bottom of the price scale. Labels in very crowded stretches can still touch a neighbouring candle; zooming in separates them.
+
+**Likely interview questions:**
+- Why show points vs buy-and-hold, not a ratio? Both are returns in percent, so their difference in points reads directly as "how much better or worse than just holding".
+- Why format dates by hand? Locale libraries differ between browsers ("Sep" vs "Sept"); a fixed month table gives identical text everywhere and testable output.
+- Why do risk events use colour pills? A reviewer scanning the panel should see at once whether any limit fired; green means nothing happened, amber means orders were blocked or resized, red means trading stopped.
+
+**How it is tested:** Vitest (89 tests): date and rupee formats, points helper, last-run text, marker text and colours, axis labels and ticks, pills and the tick mark, right-aligned columns, collapsible sections (Data and Strategy open), the pinned button, the empty state, the attribution link. Checked visually at 1440 px and 390 px (1 and 4 symbols). The engine suite and the RELIANCE regression are untouched.

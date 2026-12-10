@@ -1,6 +1,6 @@
 import { CandlestickSeries, createChart, createSeriesMarkers, type IChartApi, type Time } from "lightweight-charts";
 import { useEffect, useRef, useState } from "react";
-import { LEGEND_HINT, legendText, markersOn, toCandles, toMarkers } from "../lib/chart";
+import { LEGEND_HINT, axisLabel, legendText, markersOn, toCandles, toMarkers } from "../lib/chart";
 import type { SymbolChart } from "../lib/types";
 
 export function PriceChart({ symbol, chart }: { symbol: string; chart: SymbolChart }) {
@@ -13,10 +13,13 @@ export function PriceChart({ symbol, chart }: { symbol: string; chart: SymbolCha
     if (!el) return;
     const instance = createChart(el, {
       autoSize: true, // the size comes from the container (CSS), so the chart always fills its card
-      layout: { background: { color: "#fdfbf6" }, textColor: "#5b6760", fontFamily: "Inter, system-ui, sans-serif" },
+      // attributionLogo stays on: the TradingView licence requires the attribution
+      layout: { background: { color: "#fdfbf6" }, textColor: "#5b6760", fontFamily: "Inter, system-ui, sans-serif", attributionLogo: true },
+      localization: { dateFormat: "d MMM yyyy" },
       grid: { vertLines: { color: "#efe8d6" }, horzLines: { color: "#efe8d6" } },
-      rightPriceScale: { borderColor: "#e2d8bf" },
-      timeScale: { borderColor: "#e2d8bf", rightOffset: 2 },
+      // room above and below the candles, so BUY / EXIT / STOP labels do not sit on top of them
+      rightPriceScale: { borderColor: "#e2d8bf", scaleMargins: { top: 0.14, bottom: 0.14 } },
+      timeScale: { borderColor: "#e2d8bf", rightOffset: 2, tickMarkFormatter: (time: unknown, kind: number) => axisLabel(time, kind) },
     });
     api.current = instance;
     const series = instance.addSeries(CandlestickSeries, {
@@ -59,6 +62,11 @@ export function PriceChart({ symbol, chart }: { symbol: string; chart: SymbolCha
       </div>
       <div className="mb-2 min-h-8 text-xs leading-4 text-ink-700 sm:min-h-4">{legend}</div>
       <div ref={box} className="h-64 w-full sm:h-80" />
+      <p className="mt-2 text-right text-[11px] text-ink-500">
+        <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" className="underline decoration-ivory-300 underline-offset-2 hover:text-forest-700">
+          Charts by TradingView
+        </a>
+      </p>
     </section>
   );
 }
