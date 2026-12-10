@@ -384,6 +384,17 @@ describe("panel polish 2", () => {
     expect(results).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 
+  it("words the Final equity line as 'N symbol · M trading days', singular when it is one", () => {
+    const one = render(<MetricCards data={{ ...sample, symbols: ["A"], dates: 1 }} />);
+    expect(one).toContain("1 symbol · 1 trading day<");
+    expect(render(<MetricCards data={{ ...sample, symbols: ["A", "B", "C", "D"], dates: 246 }} />)).toContain("4 symbols · 246 trading days");
+    expect(one).not.toContain("symbol(s)");
+  });
+
+  it("lines the Slippage paid text up with the card text (same 1.25rem side padding)", () => {
+    expect(render(<MetricCards data={sample} />)).toMatch(/<p class="px-5 [^"]*" aria-label="Slippage paid">/);
+  });
+
   it("shows how the strategy compares with buy-and-hold, in points, on the Total return card", () => {
     const cards = render(<MetricCards data={sample} />);
     expect(cards).toContain("+4.37 pts vs buy-and-hold");

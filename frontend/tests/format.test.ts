@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   CSV_COLUMNS,
   money,
-  moneyCompact, moneyWhole, pointsVsBuyHold, lastRunText,
+  moneyCompact, moneyWhole, plural, pointsVsBuyHold, lastRunText,
   percent,
   plainNumber,
   shortDate,
@@ -195,5 +195,16 @@ describe("round 2 formatting", () => {
   it("writes the last-run line with a zero-padded time and one decimal of seconds", () => {
     expect(lastRunText(new Date(2024, 0, 5, 9, 7), 1234)).toBe("Last run: 09:07 · 1.2 s");
     expect(lastRunText(new Date(2024, 0, 5, 14, 30), 40.4)).toBe("Last run: 14:30 · 40 ms");
+  });
+});
+
+describe("plural", () => {
+  it("says 1 symbol, 4 symbols, 0 symbols, and handles irregular words", () => {
+    expect(plural(1, "symbol")).toBe("1 symbol");
+    expect(plural(4, "symbol")).toBe("4 symbols");
+    expect(plural(0, "symbol")).toBe("0 symbols");
+    expect(plural(1, "trading day")).toBe("1 trading day");
+    expect(plural(246, "trading day")).toBe("246 trading days");
+    expect(plural(2, "entry", "entries")).toBe("2 entries");
   });
 });

@@ -1,4 +1,4 @@
-import { money, percent, plainNumber, pointsVsBuyHold, signedPercent } from "../lib/format";
+import { money, percent, plainNumber, plural, pointsVsBuyHold, signedPercent } from "../lib/format";
 import type { GlossaryKey } from "../lib/glossary";
 import type { BacktestResponse } from "../lib/types";
 import { Info } from "./Info";
@@ -34,7 +34,7 @@ export function MetricCards({ data }: { data: BacktestResponse }) {
   return (
     <section aria-label="Key metrics" className="space-y-3">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <Card label="Final equity" value={money(m.final_equity)} sub={`${data.symbols.length} symbol(s), ${data.dates} dates`} />
+        <Card label="Final equity" value={money(m.final_equity)} sub={`${plural(data.symbols.length, "symbol")} · ${plural(data.dates, "trading day")}`} />
         <Card label="Total return" value={signedPercent(m.total_return)} tone={tone} sub={`Equal-weight buy and hold ${signedPercent(data.equal_weight_buy_and_hold)}`} extra={pointsVsBuyHold(m.total_return, data.equal_weight_buy_and_hold)} />
         <Card label="Max drawdown" term="maxDrawdown" value={percent(m.max_drawdown)} sub="Worst fall from a peak" />
         <Card label="Sharpe" term="sharpe" value={plainNumber(m.sharpe)} sub="Annualised, risk-free rate 0" />
@@ -46,7 +46,7 @@ export function MetricCards({ data }: { data: BacktestResponse }) {
           sub={m.avg_equity_invested === null ? undefined : `${percent(m.avg_equity_invested, 1)} of equity on average`}
         />
       </div>
-      <p className="px-1 text-xs text-ink-500" aria-label="Slippage paid">
+      <p className="px-5 text-xs text-ink-500" aria-label="Slippage paid">
         Slippage paid <span className="font-medium text-ink-700">{money(data.slippage_paid)}</span> ({model}; already inside the fill prices)
       </p>
     </section>

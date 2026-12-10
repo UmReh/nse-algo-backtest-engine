@@ -64,6 +64,9 @@ export function pointsVsBuyHold(totalReturn: number, buyAndHold: number): { text
   return { text: `${pts > 0 ? "+" : "-"}${Math.abs(pts).toFixed(2)} pts vs buy-and-hold`, tone: pts > 0 ? "gain" : "loss" };
 }
 
+/** plural(1, "symbol") -> "1 symbol"; plural(4, "symbol") -> "4 symbols"; plural(1, "day", "days") for irregular words. */
+export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
 /** "Last run: 14:05 · 1.2 s" (the viewer's local time). */
 export function lastRunText(at: Date, milliseconds: number): string {
   const hh = String(at.getHours()).padStart(2, "0");
