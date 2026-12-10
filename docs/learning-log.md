@@ -326,3 +326,39 @@ last bar never fills. The engine does not configure logging: the caller does.
 them; every order reaching the broker was approved by risk (spy); a risk manager that rejects
 everything gives zero trades; a tripped kill switch stops trading; EXIT without a position does
 nothing; no signals leaves equity flat; two runs give identical results and byte-identical logs.
+
+## Chunk 12 — Command-line entry point (`scripts/run_backtest.py`)
+
+**What I built:** A CLI: `run_backtest.py SYMBOL --start --end --short --long --cash --db --log-file
+[--offline]`. It downloads (idempotently), loads and quality-checks the data, runs the engine and
+prints a report: metrics, closed-trade P&Ls, every fill, any open position, and buy-and-hold for
+context. The JSON log is written to a file. v0 is complete.
+
+**Key concepts:** thin entry point over a tested library, exit codes, failing with one clear line
+instead of a traceback, offline/reproducible runs, validating inputs before doing slow work.
+
+**Design decision and trade-off:** All logic stays in the engine package; the script only connects
+modules, and `main(argv) -> int` is directly testable. Bad input (no data, bad data, invalid
+windows, failed download) prints one error line and returns exit code 1. Window arguments are
+validated before any network call. `--offline` uses stored data only, so a run is reproducible
+without internet. Trade-off: the broad `except Exception` around the download is deliberate (any
+library or network error becomes one line) and is limited to that single call.
+
+**Bug found by this chunk's tests:** `save_bars` passed numpy integers straight to sqlite3, which
+stores them as raw bytes; reading them back failed (`'bytes' <= int`). Real yfinance data is float
+so it never showed, but integer-valued data broke it. Fixed with `float()` and a regression test.
+Lesson: a test with "unrealistic" data can find real latent bugs; types at library boundaries matter.
+
+**Likely interview questions:**
+- How did you make the backtest reproducible? Data stored locally, `--offline`, deterministic
+  engine, no wall-clock in logs: same data and parameters give identical output and log bytes.
+- Why keep the CLI thin? So all behaviour is unit-tested in modules; the CLI test only checks
+  wiring, output and error handling.
+- Name a bug your tests found. The numpy-int-to-SQLite bytes bug above, and how the regression
+  test fails without the fix.
+
+**How it is tested:** `tests/test_run_backtest.py` (no network; a temp database built with the fake
+fetcher, then `main([...])` called directly): normal run prints the report and writes the log;
+unknown symbol, missing database, bad rows in the database and invalid windows each give a one-line
+error and exit code 1; two identical runs give identical output and logs. Plus the ingest
+regression test for whole-number prices.

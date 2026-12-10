@@ -5,6 +5,7 @@ Run it twice to watch ingestion stay idempotent (second run adds 0 rows).
 """
 
 import hashlib
+import importlib.util
 import logging
 import sqlite3
 import sys
@@ -345,3 +346,26 @@ for ln in [lines[sig - 1]] + [
     x for x in lines[sig : fill + 1] if '"event": "market"' not in x or x is lines[fill - 1]
 ]:
     print(" ", ln)
+
+title("Chunk 12: the real command-line tool (scripts/run_backtest.py)")
+print("Equivalent shell command:")
+print(
+    f"  .venv/Scripts/python scripts/run_backtest.py {symbol} --start {start} --end {end} --offline\n"
+)
+spec = importlib.util.spec_from_file_location("run_backtest", "scripts/run_backtest.py")
+cli = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cli)
+exit_code = cli.main(
+    [symbol, "--start", start, "--end", end, "--offline", "--log-file", "data/cli_run.log"]
+)
+print(f"\nexit code {exit_code}")
+print("\nSame tool, bad input (clear one-line errors, exit code 1, no traceback):")
+for bad in (["--short", "30", "--long", "10"], ["NOSUCH.NS"]):
+    argv = [
+        bad[0] if bad[0].endswith(".NS") else symbol,
+        *([] if bad[0].endswith(".NS") else bad),
+        "--offline",
+    ]
+    print(f"  args {argv} -> ", end="", flush=True)
+    code = cli.main(argv)
+    print(f"  (exit code {code})")

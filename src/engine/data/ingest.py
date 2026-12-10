@@ -37,7 +37,16 @@ def save_bars(conn: sqlite3.Connection, symbol: str, df: pd.DataFrame) -> int:
     """Insert new rows, skip existing ones, drop rows with NaN. Returns rows added."""
     before = conn.total_changes
     rows = [
-        (symbol, d.strftime("%Y-%m-%d"), r.open, r.high, r.low, r.close, int(r.volume))
+        # float(): sqlite3 stores numpy integers as raw bytes, which breaks reads later
+        (
+            symbol,
+            d.strftime("%Y-%m-%d"),
+            float(r.open),
+            float(r.high),
+            float(r.low),
+            float(r.close),
+            int(r.volume),
+        )
         for d, r in df.dropna(subset=COLUMNS).iterrows()
     ]
     conn.executemany("INSERT OR IGNORE INTO bars VALUES (?,?,?,?,?,?,?)", rows)

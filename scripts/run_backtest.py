@@ -1,0 +1,109 @@
+"""CLI entry point: download (optional), check, backtest and report.
+
+Example:
+    .venv/Scripts/python scripts/run_backtest.py RELIANCE.NS --start 2024-01-01 --end 2025-01-01
+
+All logic lives in the engine package; this file only connects it. Failures print one clear
+line to stderr and return exit code 1 (no tracebacks).
+"""
+
+import argparse
+import logging
+import sqlite3
+import sys
+from pathlib import Path
+
+from engine.data.ingest import ingest
+from engine.data.quality import check_bars, load_bars
+from engine.engine import BacktestResult, run_backtest
+from engine.logging_setup import setup_logging
+from engine.strategy.ma_crossover import MACrossover
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(
+        description="Backtest a moving-average crossover on NSE daily data."
+    )
+    p.add_argument("symbol", help="e.g. RELIANCE.NS")
+    p.add_argument("--start", default="2024-01-01")
+    p.add_argument("--end", default="2025-01-01", help="exclusive")
+    p.add_argument("--short", type=int, default=10, help="short MA window")
+    p.add_argument("--long", type=int, default=30, help="long MA window")
+    p.add_argument("--cash", type=float, default=100_000.0)
+    p.add_argument("--db", default="data/market.db")
+    p.add_argument("--log-file", default="data/run.log")
+    p.add_argument("--offline", action="store_true", help="skip the download; use stored data only")
+    return p.parse_args(argv)
+
+
+def fail(message: str) -> int:
+    print(f"error: {message}", file=sys.stderr)
+    return 1
+
+
+def report(args: argparse.Namespace, result: BacktestResult, bars) -> None:
+    m, pf = result.metrics, result.portfolio
+    first, last = bars["close"].iloc[0], bars["close"].iloc[-1]
+    print(f"\nBacktest: {args.symbol}  MA {args.short}/{args.long}  {len(bars)} bars "
+          f"({bars['date'].iloc[0]:%Y-%m-%d} to {bars['date'].iloc[-1]:%Y-%m-%d})")  # fmt: skip
+    print(f"Start cash {args.cash:,.2f}\n")
+    print(f"Final equity   {m.final_equity:>14,.2f}")
+    print(f"Total return   {m.total_return:>14.2%}")
+    print(f"Max drawdown   {m.max_drawdown:>14.2%}")
+    print(f"Sharpe         {m.sharpe:>14.2f}   (annualised, risk-free = 0)")
+    print(f"Closed trades  {m.num_trades:>14}   win rate {m.win_rate:.0%}")
+    print(f"Buy and hold   {last / first - 1:>14.2%}   (context: same bars, no strategy)")
+    print("\nClosed-trade P&L (after costs):", [round(t, 2) for t in pf.closed_trades])
+    print(f"\n{'date':<12}{'side':<6}{'qty':>5}{'price':>12}{'commission':>12}")
+    for f in result.fills:
+        print(
+            f"{f.date!s:<12}{f.side.value:<6}{f.quantity:>5}{f.price:>12.2f}{f.commission:>12.2f}"
+        )
+    if pf.positions:
+        print(f"\nStill open at the end (valued at the last close): {pf.positions}")
+    print(f"\nLog written to {args.log_file}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    try:
+        strategy = MACrossover(args.short, args.long)
+    except ValueError:
+        return fail("need 0 < --short < --long")
+    if not args.offline:
+        try:
+            added = ingest(args.symbol, args.start, args.end, args.db)
+        except Exception as e:  # noqa: BLE001  (CLI boundary: any download error becomes one line)
+            return fail(f"download failed: {e}")
+        print(f"Download: {added} new rows stored for {args.symbol}")
+    if not Path(args.db).exists():
+        return fail(f"no database at {args.db} (run without --offline to download)")
+    try:
+        with sqlite3.connect(args.db) as conn:
+            bars = load_bars(conn, args.symbol)
+    except sqlite3.Error as e:
+        return fail(f"cannot read {args.db}: {e}")
+    bars = bars[(bars["date"] >= args.start) & (bars["date"] < args.end)].reset_index(drop=True)
+    if bars.empty:
+        return fail(f"no data for {args.symbol} between {args.start} and {args.end}")
+
+    warnings = [i for i in check_bars(bars) if i.severity == "warning"]
+    for w in warnings[:5]:
+        print(f"warning: {w.date} {w.kind}: {w.message}")
+    if len(warnings) > 5:
+        print(f"warning: ... and {len(warnings) - 5} more")
+
+    setup_logging(args.log_file)
+    for h in logging.getLogger("engine").handlers:  # keep the console to the report only
+        if not isinstance(h, logging.FileHandler):
+            h.setLevel(logging.WARNING)
+    try:
+        result = run_backtest(args.symbol, bars, strategy, args.cash)
+    except ValueError as e:
+        return fail(str(e))  # e.g. "bad data for X: high_below_low on 2024-01-25"
+    report(args, result, bars)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

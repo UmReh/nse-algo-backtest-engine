@@ -54,3 +54,14 @@ def test_rows_with_nan_are_dropped(tmp_path):
     df.loc["2024-01-02", "close"] = np.nan
     assert run(tmp_path, df) == 1
     assert count(tmp_path) == 1
+
+
+def test_whole_number_prices_are_stored_as_numbers_not_bytes(tmp_path):
+    df = fake_bars(["2024-01-01"])
+    df[["open", "high", "low", "close"]] = df[["open", "high", "low", "close"]].astype("int64")
+    run(tmp_path, df)
+    with sqlite3.connect(tmp_path / "m.db") as conn:
+        assert conn.execute("SELECT typeof(open), typeof(close) FROM bars").fetchone() == (
+            "real",
+            "real",
+        )
