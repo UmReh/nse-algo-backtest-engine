@@ -193,6 +193,13 @@ for eq in [100, 95, 90, 85, 81, 79]:
     print(f"  equity {eq:>3}  kill switch {'ON ' if risk.killed else 'off'}")
 scenario("buy while switch is on", OrderEvent("X", d0, Side.BUY, 10), account())
 scenario("sell while switch is on (exit ok)", OrderEvent("X", d0, Side.SELL, 10), account(10))
+print("\nThe switch LATCHES: it stays on until a person calls reset() (the engine never does).")
+risk.reset()
+print("after reset():")
+scenario("buy after reset", OrderEvent("X", d0, Side.BUY, 10), account())
+risk.check_equity(79)  # the old peak of 100 is forgotten, so this does not trip it again
+print(f"  equity 79 right after reset: kill switch {'ON' if risk.killed else 'off'} (fresh peak)")
+scenario("sell with nothing held", OrderEvent("X", d0, Side.SELL, 5), account())
 
 print("\nReal data: first LONG signal -> portfolio order -> risk decision")
 pf2, risk2 = Portfolio(100_000), RiskManager()
@@ -223,9 +230,11 @@ while (b := feed.next_bar()) is not None:
         )
         print(f"    slippage paid: {(f.price - b.open) * f.quantity:.2f}")
         print(f"    commission: 20 + 0.1% x {f.price * f.quantity:,.2f} = {f.commission:.2f}")
+        per_share = f.price - decided_close
         print(
-            f"    close on decision day was {decided_close:.2f}, so the fill differs from it by"
-            f" {(f.price - decided_close) * f.quantity:+.2f}"
+            f"    close on decision day was {decided_close:.2f}; the fill differs from it by "
+            f"{per_share:+.4f} per share = {per_share * f.quantity:+.2f} in total for all "
+            f"{f.quantity} shares"
         )
         pf3.on_fill(f)
     if fills:
@@ -265,6 +274,10 @@ print(
     f"  (equals final equity: {abs(pf4.cash + held * last - m.final_equity) < 0.01})"
 )
 print(f"Context: buy-and-hold over the same bars returned {last / df['close'].iloc[0] - 1:.2%}")
+print(
+    f"Exposure: {m.pct_bars_invested:.0%} of bars had an open position; on average "
+    f"{m.avg_equity_invested:.1%} of equity was invested (buy-and-hold is 100%: not like-for-like)"
+)
 
 title("Chunk 10: structured logging (JSON lines + readable console)")
 
@@ -370,3 +383,34 @@ for bad in (["--short", "30", "--long", "10"], ["NOSUCH.NS"]):
     print(f"  args {argv} -> ", end="", flush=True)
     code = cli.main(argv)
     print(f"  (exit code {code})")
+
+title("Chunk 14: open position at the end of the data")
+ending_open = pd.DataFrame(
+    [
+        (date(2024, 1, 1 + i), o, max(o, c) + 1, min(o, c) - 1, c, 100)
+        for i, (o, c) in enumerate([(100, 100), (102, 105), (106, 110), (108, 120)])
+    ],
+    columns=["date", "open", "high", "low", "close", "volume"],
+).assign(date=lambda d: pd.to_datetime(d["date"]))
+
+
+class BuyOnly(Strategy):
+    def on_bar(self, bar):
+        return (
+            SignalEvent(bar.symbol, bar.date, SignalType.LONG)
+            if bar.date == date(2024, 1, 1)
+            else None
+        )
+
+
+setup_logging(level=logging.WARNING)
+r = run_backtest("X", ending_open, BuyOnly(), broker=SimBroker(0, 0, 0))
+print("Buy signal on day 1, never sold. Bought 100 at the day-2 open of 102 (cash left 89,800).")
+print(
+    f"cash {r.portfolio.cash:,.2f}  +  100 shares x last close 120 = {r.portfolio.cash + 100 * 120:,.2f}"
+)
+print(
+    f"engine final equity = {r.metrics.final_equity:,.2f}   closed trades = {r.metrics.num_trades}"
+    " (the open position is in equity but not in the trade list or win rate)"
+)
+print(f"exposure: {r.metrics.pct_bars_invested:.0%} of bars invested")

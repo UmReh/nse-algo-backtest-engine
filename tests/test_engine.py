@@ -172,3 +172,23 @@ def test_log_entries_round_prices_and_money_to_two_decimals(tmp_path):
         if isinstance(v, float)
     ]
     assert floats and all(v == round(v, 2) for v in floats)
+
+
+def test_exposure_on_the_hand_checked_story():
+    r = run_backtest("X", TINY, Scripted(TINY_PLAN), broker=SimBroker(0, 0, 0))
+    # held at the close of days 2 and 3 only: 100 shares x 105 and x 110 against cash 89,800
+    expected_avg = (10_500 / 100_300 + 11_000 / 100_800) / 4
+    assert r.metrics.pct_bars_invested == 0.5
+    assert r.metrics.avg_equity_invested == pytest.approx(expected_avg)  # about 5.35%
+
+
+def test_open_position_at_the_end_is_marked_to_the_last_close_and_in_final_equity():
+    ending_open = bars([(100, 100), (102, 105), (106, 110), (108, 120)])
+    r = run_backtest("X", ending_open, Scripted({0: SignalType.LONG}), broker=SimBroker(0, 0, 0))
+    # bought 100 at the day-2 open of 102 (cash 89,800); never sold; last close is 120
+    assert r.portfolio.positions == {"X": 100}
+    assert r.portfolio.cash == 89_800
+    assert (
+        r.metrics.final_equity == 89_800 + 100 * 120
+    )  # 101,800: position counted at the last close
+    assert r.portfolio.closed_trades == [] and r.metrics.num_trades == 0  # not a closed trade

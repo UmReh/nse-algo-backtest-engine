@@ -53,6 +53,9 @@ def report(args: argparse.Namespace, result: BacktestResult, bars) -> None:
     print(f"Sharpe         {m.sharpe:>14.2f}   (annualised, risk-free = 0)")
     print(f"Closed trades  {m.num_trades:>14}   win rate {m.win_rate:.0%}")
     print(f"Buy and hold   {last / first - 1:>14.2%}   (context: same bars, no strategy)")
+    print(f"Exposure       {m.pct_bars_invested:>14.0%}   of bars invested; on average "
+          f"{m.avg_equity_invested:.1%} of equity")  # fmt: skip
+    print("               (buy-and-hold is 100% invested, so it is not a like-for-like comparison)")
     print("\nClosed-trade P&L (after costs):", [round(t, 2) for t in pf.closed_trades])
     print(f"\n{'date':<12}{'side':<6}{'qty':>5}{'price':>12}{'commission':>12}")
     for f in result.fills:
@@ -60,7 +63,13 @@ def report(args: argparse.Namespace, result: BacktestResult, bars) -> None:
             f"{f.date!s:<12}{f.side.value:<6}{f.quantity:>5}{f.price:>12.2f}{f.commission:>12.2f}"
         )
     if pf.positions:
-        print(f"\nStill open at the end (valued at the last close): {pf.positions}")
+        for symbol, qty in pf.positions.items():
+            value = qty * last
+            print(f"\nOpen position: {qty} {symbol} @ last close {last:.2f} = {value:,.2f} "
+                  f"({value / m.final_equity:.1%} of final equity)")  # fmt: skip
+        print("  (included in final equity, but not counted in closed trades or win rate)")
+    else:
+        print("\nOpen position: none")
     print(f"\nLog written to {args.log_file}")
 
 

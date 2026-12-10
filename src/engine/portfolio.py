@@ -18,6 +18,7 @@ class Portfolio:
         self.position_fraction = position_fraction
         self.positions: dict[str, int] = {}
         self.equity_curve: list[tuple[date, float]] = []
+        self.invested_curve: list[float] = []  # share of equity held in positions, per bar
         self.closed_trades: list[float] = []  # net P&L of each sale, costs included
         self._avg_cost: dict[str, float] = {}  # per share, commission included
         self._last_price: dict[str, float] = {}
@@ -31,6 +32,7 @@ class Portfolio:
         """Mark to market at the bar's close and record one equity-curve point."""
         self._last_price[bar.symbol] = bar.close
         self.equity_curve.append((bar.date, self.equity))
+        self.invested_curve.append((self.equity - self.cash) / self.equity)
 
     def order_from_signal(self, signal: SignalEvent) -> OrderEvent | None:
         """Size an order, or None if there is nothing to do (the risk manager still reviews it)."""

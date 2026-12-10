@@ -80,3 +80,28 @@ def test_two_identical_runs_give_identical_output_and_logs(db, tmp_path, capsys)
         outputs.append(capsys.readouterr().out)
         logs.append((tmp_path / "run.log").read_bytes())
     assert outputs[0] == outputs[1] and logs[0] == logs[1]
+
+
+def test_report_shows_exposure_with_the_like_for_like_note(db, tmp_path, capsys):
+    assert run(db, tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "Exposure" in out and "of bars invested" in out
+    assert "not a like-for-like comparison" in out
+
+
+def test_report_shows_the_open_position_at_the_end(db, tmp_path, capsys):
+    assert run(db, tmp_path) == 0  # ZIGZAG data ends with 777 shares still held
+    out = capsys.readouterr().out
+    assert "Open position: 777 X.NS @ last close 10.00" in out
+    assert "included in final equity, but not counted in closed trades" in out
+
+
+def test_report_says_so_when_there_is_no_open_position(tmp_path, capsys):
+    path = tmp_path / "flat.db"
+    idx = pd.date_range("2024-01-01", periods=20)
+    df = pd.DataFrame(
+        {"open": 10.0, "high": 11.0, "low": 9.0, "close": 10.0, "volume": 1}, index=idx
+    )
+    ingest("X.NS", "2024-01-01", "2024-03-01", path, fetch=lambda *a: df)  # never trades
+    assert run(path, tmp_path) == 0
+    assert "Open position: none" in capsys.readouterr().out

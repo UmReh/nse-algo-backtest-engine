@@ -76,5 +76,10 @@ def run_backtest(
         if decision.approved is not None:
             broker.submit(decision.approved)
 
-    metrics = compute_metrics(portfolio.equity_curve, portfolio.closed_trades, initial_cash)
+    metrics = compute_metrics(
+        portfolio.equity_curve,
+        portfolio.closed_trades,
+        initial_cash,
+        invested=portfolio.invested_curve,
+    )
     return BacktestResult(metrics, portfolio, fills)

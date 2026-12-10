@@ -17,3 +17,23 @@ python -m venv .venv            # Python 3.11+ (on Windows: py -3.11 -m venv .ve
 
 Options: `--short/--long` (MA windows), `--cash`, `--db`, `--log-file`, `--offline` (use stored data only).
 Step-by-step demo of every module: `.venv/Scripts/python scripts/demo.py`.
+
+## Risk controls
+
+Every order goes through the risk manager (max position size, cash check). The kill switch latches:
+once tripped (manually or by a 20% drawdown from the equity peak) it blocks all new buying until
+`RiskManager.reset()` is called. As in real firms, a person decides when trading may resume, so the
+engine never resets it by itself. Sells stay allowed so open positions can be closed.
+
+## Limitations
+
+- **Prices are adjusted by Yahoo for splits and bonuses, but not for dividends.** For example
+  RELIANCE's 1:1 bonus in Oct 2024 is already applied to earlier prices, so share counts (and flat
+  per-order costs) differ from what was really tradeable. Signals and returns are fine; dividends
+  are missing from returns.
+- One symbol, daily bars, long-only; results from one year and a handful of trades are not evidence
+  that a strategy works.
+- Costs are fixed approximations (flat brokerage, 0.1% charges, constant slippage).
+- An open position at the end is valued at the last close, not sold; it is excluded from closed-trade
+  P&L and win rate. The report shows it separately.
+- Exposure is reported because buy-and-hold is 100% invested, so the two are not like-for-like.

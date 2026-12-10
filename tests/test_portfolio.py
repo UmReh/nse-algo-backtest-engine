@@ -86,3 +86,12 @@ def test_equity_curve_has_one_point_per_bar():
 def test_bad_settings_rejected(cash, frac):
     with pytest.raises(ValueError):
         Portfolio(cash, frac)
+
+
+def test_invested_curve_records_the_share_of_equity_in_positions():
+    p = Portfolio(100_000)
+    p.on_bar(bar(50))
+    assert p.invested_curve == [0.0]  # flat
+    p.on_fill(fill(Side.BUY, 100, 50))  # cash 95,000
+    p.on_bar(bar(60, 1))  # equity 95,000 + 6,000
+    assert p.invested_curve[1] == pytest.approx(6_000 / 101_000)

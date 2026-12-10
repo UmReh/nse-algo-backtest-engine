@@ -96,3 +96,29 @@ def test_bad_settings_rejected():
     for kw in [{"max_position_pct": 0}, {"max_drawdown": 1}, {"price_buffer": -1}]:
         with pytest.raises(ValueError):
             RiskManager(**kw)
+
+
+def test_selling_with_nothing_held_says_so_in_plain_words():
+    d = RiskManager().review(sell(5), 50, pf())
+    assert d.approved is None and d.reason == "rejected: nothing to sell"
+
+
+def test_reset_allows_buying_again_and_starts_a_fresh_drawdown_peak():
+    risk = RiskManager()
+    risk.check_equity(100)
+    risk.check_equity(79)  # over 20% down: trips
+    assert risk.review(buy(10), 50, pf()).approved is None
+    risk.reset()
+    assert not risk.killed and risk.kill_reason == ""
+    assert qty_of(risk.review(buy(10), 50, pf())) == 10  # buying works again
+    risk.check_equity(79)  # still low, but the old peak of 100 is forgotten: no instant re-trip
+    assert not risk.killed
+    risk.check_equity(60)  # more than 20% below the new peak of 79: trips again
+    assert risk.killed
+
+
+def test_manual_trip_can_be_reset():
+    risk = RiskManager()
+    risk.trip("manual")
+    risk.reset()
+    assert qty_of(risk.review(buy(10), 50, pf())) == 10

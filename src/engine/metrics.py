@@ -20,6 +20,8 @@ class Metrics:
     sharpe: float  # annualised; 0.0 when undefined (flat or too few returns)
     win_rate: float  # winning trades / closed trades; 0.0 with no trades
     num_trades: int
+    pct_bars_invested: float | None = None  # share of bars with an open position (None: not given)
+    avg_equity_invested: float | None = None  # mean share of equity in positions, flat bars = 0
 
 
 def compute_metrics(
@@ -28,8 +30,10 @@ def compute_metrics(
     initial_cash: float,
     periods_per_year: int = 252,
     risk_free: float = 0.0,
+    invested: list[float] | None = None,
 ) -> Metrics:
-    """`risk_free` is an annual rate. Starting cash counts as the first equity peak."""
+    """`risk_free` is an annual rate. Starting cash counts as the first equity peak.
+    `invested` is the share of equity held in positions on each bar (for the exposure fields)."""
     if not equity_curve:
         raise ValueError("empty equity curve: nothing to measure")
     equity = [e for _, e in equity_curve]
@@ -51,4 +55,6 @@ def compute_metrics(
         sharpe=sharpe * sqrt(periods_per_year),
         win_rate=wins / len(closed_trades) if closed_trades else 0.0,
         num_trades=len(closed_trades),
+        pct_bars_invested=sum(x > 0 for x in invested) / len(invested) if invested else None,
+        avg_equity_invested=fmean(invested) if invested else None,
     )

@@ -41,7 +41,9 @@ backtesting (no network during a run), adjusted vs unadjusted prices, dependency
 `INSERT OR IGNORE`), not by Python checks that could race or be forgotten. Existing rows are
 never overwritten, so a later Yahoo revision is ignored: the dataset stays stable and
 reproducible at the cost of possibly stale data (alternative: upsert / a refresh flag).
-Prices are stored unadjusted so splits and dividends are not silently baked into history.
+We ask Yahoo for `auto_adjust=False`, which only switches off DIVIDEND adjustment: Yahoo's `Close` is
+still adjusted for splits and bonuses (corrected in Chunk 14; this entry originally said "unadjusted",
+which was wrong for splits).
 The fetcher is passed in as a parameter so tests run with no network.
 
 **Likely interview questions:**
@@ -49,8 +51,9 @@ The fetcher is passed in as a parameter so tests run with no network.
   INSERT OR IGNORE; the database guarantees no duplicates even if the job is run twice or in parallel.
 - Why store data locally instead of calling the API in the backtest? Repeatable results, speed,
   no rate limits, and the data can be inspected and versioned.
-- Adjusted vs unadjusted prices? Adjusted removes split/dividend jumps but changes historical
-  prices (and can leak later information); I store raw and can adjust deliberately later.
+- Adjusted vs unadjusted prices? Adjusted prices remove split/dividend jumps but change historical
+  prices (and use later information). Yahoo's Close is split/bonus-adjusted even with
+  auto_adjust=False, but not dividend-adjusted (see the Chunk 14 corporate-actions Q&A).
 
 **How it is tested:** `tests/test_ingest.py` uses a fake fetcher and a temp database: rows are
 stored correctly, a second run adds nothing, overlapping runs add only new dates, existing rows
@@ -419,3 +422,51 @@ fake Yahoo response with float32-noised values is stored as exactly 1460.10 (fai
 database is a clear error. `tests/test_engine.py`: every float in the log is rounded to 2 decimals
 while the real fill price stays unrounded (fails without the fix). `tests/test_logging_setup.py`:
 repeated setup leaves exactly one console and one file handler.
+
+## Chunk 14 — Honest reporting and edge cases (`metrics.py`, `portfolio.py`, `risk/manager.py`, CLI report)
+
+**What I built:** (1) An exposure metric: the share of bars with an open position and the average
+share of equity invested (flat bars count as 0); the portfolio records the invested share every bar.
+The CLI shows it next to buy-and-hold with a note that buy-and-hold is 100% invested, so the two are
+not like-for-like. (2) The report always states the open position at the end (shares, last close,
+value, % of final equity) or "none", and says it is in final equity but not in closed trades or win
+rate. (3) Clearer wording: a sell with nothing held is "rejected: nothing to sell", and the demo's
+fill-difference line states per-share and total for all shares. (4) The kill switch latches until a
+manual `reset()`, which starts a fresh drawdown peak. (5) README limitations on adjusted prices.
+
+**Key concepts:** exposure / time in market, like-for-like comparison, mark-to-market of open
+positions, latching safety controls, corporate actions.
+
+**Design decision and trade-off:** A strategy that is invested 32% of the time at about 9% of equity
+cannot honestly be compared with buy-and-hold at 100%: part of its small loss is simply being out of
+the market, so the report says so. `reset()` re-bases the drawdown peak at the next equity check;
+keeping the old peak would re-trip the switch at once, and a switch that clears itself defeats its
+purpose, so the engine never resets it (a person decides). The open position is valued at the last
+close rather than force-sold, because a forced sale would invent a trade; the cost is that realised
+results (win rate, closed-trade P&L) exclude it, which the report states. Unrealised P&L is not
+shown (average cost is private to the portfolio).
+
+**Likely interview questions:**
+- Why report exposure? Returns of a strategy that is mostly in cash are not comparable with a
+  fully invested benchmark; exposure shows how much capital was actually at risk. Return per unit of
+  exposure, or comparison with a benchmark held at the same exposure, would be fairer.
+- Why does a kill switch latch? Automatic recovery can restart trading into the same failure; real
+  firms require a human to investigate and restart. `reset()` is that explicit, logged decision.
+- **How would you handle corporate actions?** Store point-in-time UNADJUSTED prices plus a separate
+  table of corporate actions (splits, bonuses, dividends, rights) with ex-dates. At each ex-date the
+  portfolio adjusts holdings (a 1:1 bonus doubles shares and halves the price; a dividend is a cash
+  credit), so the share count and cash are what a real account would have had. The strategy can use
+  adjusted prices for signals so splits do not look like crashes, but fills, costs and position
+  sizing must use real prices. Yahoo's `Close` is adjusted for splits and bonuses (RELIANCE's 1:1
+  bonus of Oct 2024 is already applied to earlier prices) but not for dividends, so signals and
+  returns are reasonable while share counts and flat per-order costs are not what was really
+  tradeable. Missing dividends understate total return for a long-only holder.
+
+**How it is tested:** `tests/test_metrics.py`: exposure 50% / 5% on a hand-built series, None when not
+given. `tests/test_portfolio.py`: invested share after a buy (6,000 / 101,000). `tests/test_engine.py`:
+on the 4-bar story exposure is 50% of bars and about 5.35% on average; an open position at the end
+is in final equity at the last close (101,800), is not a closed trade, and win rate/trades ignore
+it. `tests/test_risk_manager.py`: exact "nothing to sell" text; reset allows buying again, does not
+instantly re-trip, and still trips on a fresh 20% fall; a manual trip can be reset.
+`tests/test_run_backtest.py`: the report shows exposure with the note, the open position line, or
+"Open position: none".

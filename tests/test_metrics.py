@@ -52,3 +52,15 @@ def test_flat_or_constant_growth_curves_do_not_divide_by_zero():
 def test_empty_curve_raises():
     with pytest.raises(ValueError):
         compute_metrics([], [], 100)
+
+
+def test_exposure_is_share_of_bars_invested_and_average_equity_invested():
+    m = compute_metrics(curve([100, 100, 100, 100]), [], 100, invested=[0, 0, 0.1, 0.1])
+    assert m.pct_bars_invested == 0.5
+    assert m.avg_equity_invested == pytest.approx(0.05)  # flat bars count as 0
+
+
+def test_exposure_is_none_when_not_given_and_zero_when_never_invested():
+    assert compute_metrics(curve([100, 101]), [], 100).pct_bars_invested is None
+    never = compute_metrics(curve([100, 100]), [], 100, invested=[0.0, 0.0])
+    assert (never.pct_bars_invested, never.avg_equity_invested) == (0.0, 0.0)

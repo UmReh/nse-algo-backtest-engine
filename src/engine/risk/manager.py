@@ -4,8 +4,12 @@ It approves, resizes or rejects, and always gives a reason. Approved orders come
 wrapped in `ApprovedOrder`, which only this module can create, so the broker can accept
 nothing else and a bypass would be a deliberate violation, not an accident.
 
-Shortcuts: the cash check uses a price buffer instead of exact fill cost (commission and
-gap-ups are unknown at review time); the kill switch lasts for the whole run (no reset).
+The kill switch latches: once tripped (by hand or by drawdown) it stays on until `reset()` is
+called, as in real firms where a person decides when trading may resume. The engine never
+resets it by itself, so in a backtest a tripped switch stops buying for the rest of the run.
+
+Shortcut: the cash check uses a price buffer instead of exact fill cost (commission and
+gap-ups are unknown at review time).
 """
 
 import logging
@@ -55,6 +59,12 @@ class RiskManager:
             self.killed, self.kill_reason = True, reason
             logger.warning("KILL SWITCH: %s", reason)
 
+    def reset(self) -> None:
+        """Manual restart. The drawdown peak starts fresh at the next equity check; keeping the
+        old peak would re-trip the switch immediately."""
+        self.killed, self.kill_reason, self._peak = False, "", 0.0
+        logger.warning("KILL SWITCH RESET")
+
     def check_equity(self, equity: float) -> None:
         """Trip the kill switch if equity has fallen too far below its peak."""
         self._peak = max(self._peak, equity)
@@ -77,6 +87,8 @@ class RiskManager:
             allowed = min(order.quantity, by_position, by_cash)
             limit = "max position size" if by_position <= by_cash else "available cash"
         if allowed <= 0:
+            if order.side is Side.SELL:
+                return self._log(order, None, "rejected: nothing to sell")
             return self._log(order, None, f"rejected: no room ({limit})")
         if allowed < order.quantity:
             return self._log(order, allowed, f"resized {order.quantity} -> {allowed} ({limit})")
