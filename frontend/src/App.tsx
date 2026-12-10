@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, createApi, type Api } from "./lib/api";
-import { lastRunText } from "./lib/format";
+import { demoNote, lastRunText } from "./lib/format";
 import { DEFAULT_OOS, DEFAULT_REQUEST, joinSymbols, parseIntList, parseSymbols, settingsOf } from "./lib/form";
-import type { BacktestRequest, BacktestResponse, OutOfSampleResponse, SymbolInfo } from "./lib/types";
+import type { AppConfig, BacktestRequest, BacktestResponse, OutOfSampleResponse, SymbolInfo } from "./lib/types";
 import { OutOfSamplePanel, oosGridText, type OosForm } from "./components/OutOfSamplePanel";
 import { OutOfSampleView } from "./components/OutOfSampleView";
 import { EmptyState } from "./components/EmptyState";
@@ -31,6 +31,8 @@ export function App({ api = defaultApi }: { api?: Api }) {
   const [oosResult, setOosResult] = useState<OutOfSampleResponse | null>(null);
   const [oosLoading, setOosLoading] = useState(false);
   const [lastRun, setLastRun] = useState("");
+  const [config, setConfig] = useState<AppConfig | null>(null);
+  const demo = config?.demo === true;
 
   const main = useRef<HTMLElement>(null);
   const showResults = () => {
@@ -41,6 +43,8 @@ export function App({ api = defaultApi }: { api?: Api }) {
   const refreshStored = () => api.symbols().then(setStored).catch((e: unknown) => setNote(messageOf(e)));
   useEffect(() => {
     void refreshStored();
+    // an API without /api/config (an older backend) simply means "not a demo"
+    api.config().then(setConfig).catch(() => setConfig(null));
   }, [api]);
 
   // time one run for the "Last run" line under the Run button
@@ -60,7 +64,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
     setLoading(true);
     setError("");
     try {
-      setResult(await timed(() => api.backtest({ ...form, symbols })));
+      setResult(await timed(() => api.backtest({ ...form, symbols, offline: demo || form.offline })));
       showResults();
     } catch (e) {
       setError(messageOf(e));
@@ -82,6 +86,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
         await timed(() =>
           api.outOfSample({
             ...settingsOf(form),
+            offline: demo || form.offline,
             symbols,
             train_start: oosForm.train_start,
             train_end: oosForm.train_end,
@@ -132,6 +137,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
         onRun={() => void run()}
         onDownload={() => void download()}
         lastRun={lastRun}
+        demoNote={demo && config ? demoNote(config) : undefined}
       />
       <main ref={main} className="flex-1 space-y-6 p-6 lg:p-10">
         <nav className="flex gap-2" role="tablist" aria-label="Views">
@@ -179,6 +185,7 @@ export function App({ api = defaultApi }: { api?: Api }) {
               onForm={(patch) => setOosForm((f) => ({ ...f, ...patch }))}
               onRun={() => void runOos()}
               onDownload={() => void download(oosForm.train_start, oosForm.test_end)}
+              demo={demo}
             />
             {oosLoading ? (
               <div className="card text-sm text-ink-500" role="status">Running the grid on the training period, then the test…</div>

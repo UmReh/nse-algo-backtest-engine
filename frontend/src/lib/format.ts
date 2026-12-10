@@ -67,6 +67,14 @@ export function pointsVsBuyHold(totalReturn: number, buyAndHold: number): { text
 /** plural(1, "symbol") -> "1 symbol"; plural(4, "symbol") -> "4 symbols"; plural(1, "day", "days") for irregular words. */
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
+/** "Demo: stored data for 4 NSE stocks, 2023–2024" from what the API says is stored. */
+export function demoNote(config: { symbols: string[]; first_date: string | null; last_date: string | null }): string {
+  const first = config.first_date?.slice(0, 4);
+  const last = config.last_date?.slice(0, 4);
+  const years = !first || !last ? "" : first === last ? `, ${first}` : `, ${first}–${last}`;
+  return `Demo: stored data for ${plural(config.symbols.length, "NSE stock")}${years}`;
+}
+
 /** "Last run: 14:05 · 1.2 s" (the viewer's local time). */
 export function lastRunText(at: Date, milliseconds: number): string {
   const hh = String(at.getHours()).padStart(2, "0");

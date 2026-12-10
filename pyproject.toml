@@ -3,7 +3,13 @@ name = "algo-engine"
 version = "0.1.0"
 description = "Small event-driven backtesting engine with a risk layer, for Indian equities"
 requires-python = ">=3.11"
-dependencies = ["pandas", "yfinance", "pytest", "ruff", "fastapi", "uvicorn", "pydantic", "httpx"]
+# The runtime needs only these three (this is also what the public demo installs).
+dependencies = ["pandas", "fastapi", "pydantic"]
+
+[project.optional-dependencies]
+# downloading data from Yahoo; tests, lint and the local server
+data = ["yfinance"]
+dev = ["yfinance", "pytest", "ruff", "uvicorn", "httpx"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

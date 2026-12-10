@@ -151,6 +151,14 @@ export interface BacktestResponse {
   downloaded: Record<string, number>;
 }
 
+/** What the deployment says about itself: a public demo has read-only data and no downloads. */
+export interface AppConfig {
+  demo: boolean;
+  symbols: string[];
+  first_date: string | null;
+  last_date: string | null;
+}
+
 export interface SymbolInfo {
   symbol: string;
   rows: number;

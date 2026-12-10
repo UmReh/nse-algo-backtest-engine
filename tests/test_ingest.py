@@ -89,7 +89,7 @@ def test_float32_noise_from_yahoo_is_normalised_to_two_decimals(tmp_path, monkey
                 index=idx,
             )
 
-    monkeypatch.setattr("engine.data.ingest.yf.Ticker", FakeTicker)
+    monkeypatch.setattr("yfinance.Ticker", FakeTicker)
     ingest("X.NS", "2024-04-01", "2024-04-10", tmp_path / "m.db")  # uses the real fetch_bars
     with sqlite3.connect(tmp_path / "m.db") as conn:
         row = conn.execute("SELECT open, high, low, close FROM bars").fetchone()

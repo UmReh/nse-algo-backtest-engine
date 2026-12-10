@@ -4,6 +4,10 @@ There is no trading logic here (a test enforces that this package imports none o
 risk, strategy, execution or indicator modules). Errors the user can fix are 400 with a readable
 message; an unknown symbol is 404; a failed download is 502.
 
+With DEMO_MODE=1 (a public deployment, see api/demo.py) downloads are refused with 403, runs use the
+stored data only and must stay inside the stored symbols and dates, request bodies are capped, and
+each visitor has a per-minute limit on backtests.
+
 Start it:  uvicorn api.main:app --reload     then open http://127.0.0.1:8000/docs
 The database is data/market.db unless the ALGO_DB environment variable says otherwise.
 """
@@ -17,10 +21,21 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from api.demo import (
+    MAX_BODY_BYTES,
+    MAX_WINDOW_PAIRS,
+    RATE_LIMITS,
+    RateLimiter,
+    allowed_origins,
+    client_ip,
+    demo_enabled,
+    range_error,
+)
 from api.models import (
     BacktestRequest,
     BacktestResponse,
     ChartOut,
+    ConfigOut,
     DataQualityResponse,
     DatedValue,
     EquityPoint,
@@ -94,15 +109,47 @@ def period(out: RunOutput, short: int, long: int, buy_and_hold: float) -> Period
     )
 
 
-def create_app(db_path: str | None = None) -> FastAPI:
+def create_app(db_path: str | None = None, demo: bool | None = None) -> FastAPI:
     db = db_path or os.environ.get("ALGO_DB", "data/market.db")
+    demo = demo_enabled() if demo is None else demo
     app = FastAPI(title="Algo engine API", version="0.1")
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=DEV_ORIGINS,
-        allow_methods=["GET", "POST"],
-        allow_headers=["*"],
-    )
+    origins = allowed_origins() if demo else DEV_ORIGINS
+    if origins:  # a demo with no ALLOWED_ORIGINS sends no CORS headers: same-site use only
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_methods=["GET", "POST"],
+            allow_headers=["*"],
+        )
+    limiters = {path: RateLimiter(limit) for path, limit in RATE_LIMITS.items()}
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if request.method == "POST":
+            length = request.headers.get("content-length")
+            if length is None or not length.isdigit():
+                return JSONResponse(status_code=411, content={"detail": "length required"})
+            if int(length) > MAX_BODY_BYTES:
+                return JSONResponse(status_code=413, content={"detail": "request too large"})
+            limiter = limiters.get(request.url.path) if demo else None
+            if limiter is not None and not limiter.allow(client_ip(request)):
+                return JSONResponse(
+                    status_code=429,
+                    headers={"Retry-After": "60"},
+                    content={
+                        "detail": f"The demo allows {limiter.limit} runs of this kind per minute "
+                        "per visitor. Please wait a minute and try again."
+                    },
+                )
+        return await call_next(request)
+
+    def stored_ranges() -> dict[str, tuple[str, str]]:
+        return {s.symbol: (s.first_date, s.last_date) for s in list_symbols(db)}
+
+    def check_demo(symbols: list[str], start: date, end: date) -> None:
+        message = range_error(stored_ranges(), symbols, start, end) if demo else None
+        if message:
+            raise HTTPException(status_code=400, detail=message)
 
     @app.exception_handler(RequestValidationError)
     async def bad_input(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -116,6 +163,18 @@ def create_app(db_path: str | None = None) -> FastAPI:
     @app.exception_handler(RunError)
     async def run_error(_: Request, exc: RunError) -> JSONResponse:
         return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    @app.get("/api/config", response_model=ConfigOut)
+    def config():
+        if not demo:
+            return ConfigOut(demo=False)
+        stored = list_symbols(db)
+        return ConfigOut(
+            demo=True,
+            symbols=[s.symbol for s in stored],
+            first_date=max((date.fromisoformat(s.first_date) for s in stored), default=None),
+            last_date=min((date.fromisoformat(s.last_date) for s in stored), default=None),
+        )
 
     @app.get("/api/symbols", response_model=list[SymbolOut])
     def symbols():
@@ -141,6 +200,8 @@ def create_app(db_path: str | None = None) -> FastAPI:
 
     @app.post("/api/ingest", response_model=IngestResponse)
     def ingest_symbols(req: IngestRequest):
+        if demo:
+            raise HTTPException(status_code=403, detail="disabled in the public demo")
         added: dict[str, int] = {}
         for symbol in dict.fromkeys(req.symbols):
             try:
@@ -153,7 +214,10 @@ def create_app(db_path: str | None = None) -> FastAPI:
 
     @app.post("/api/backtest", response_model=BacktestResponse)
     def backtest(req: BacktestRequest):
-        out = run_config(to_config(req, db))  # a RunError becomes a 400 above
+        check_demo(req.symbols, req.start, req.end)
+        out = run_config(
+            replace(to_config(req, db), offline=True if demo else req.offline)
+        )  # a RunError becomes a 400 above
         s = summarize(out)
         chart = build_chart_data(out)
         return BacktestResponse(
@@ -191,9 +255,16 @@ def create_app(db_path: str | None = None) -> FastAPI:
 
     @app.post("/api/out-of-sample", response_model=OutOfSampleResponse)
     def out_of_sample(req: OutOfSampleRequest):
+        check_demo(req.symbols, req.train_start, req.test_end)
+        if demo and len(req.shorts) * len(req.longs) > MAX_WINDOW_PAIRS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"The demo tries at most {MAX_WINDOW_PAIRS} window pairs "
+                f"(you asked for {len(req.shorts) * len(req.longs)}).",
+            )
         r = run_out_of_sample(
             OOSConfig(
-                base=base_config(req, db),
+                base=replace(base_config(req, db), offline=True if demo else req.offline),
                 train=Window(req.train_start.isoformat(), req.train_end.isoformat()),
                 test=Window(req.test_start.isoformat(), req.test_end.isoformat()),
                 shorts=tuple(req.shorts),

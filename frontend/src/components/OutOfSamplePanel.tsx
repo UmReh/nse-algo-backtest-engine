@@ -18,6 +18,7 @@ export interface OutOfSamplePanelProps {
   onForm: (patch: Partial<OosForm>) => void;
   onRun: () => void;
   onDownload: () => void;
+  demo?: boolean; // the public demo cannot download
 }
 
 export function oosGridText(numbers: number[]): string {
@@ -70,14 +71,16 @@ export function OutOfSamplePanel(p: OutOfSamplePanelProps) {
         >
           {p.loading ? "Running the grid…" : "Run out-of-sample check"}
         </button>
-        <button
-          type="button"
-          onClick={p.onDownload}
-          disabled={p.downloading}
-          className="rounded-xl border border-forest-600 px-3 py-2 text-sm font-medium text-forest-700 hover:bg-forest-50 disabled:opacity-60"
-        >
-          {p.downloading ? "Downloading…" : "Download data for the whole span"}
-        </button>
+        {p.demo ? null : (
+          <button
+            type="button"
+            onClick={p.onDownload}
+            disabled={p.downloading}
+            className="rounded-xl border border-forest-600 px-3 py-2 text-sm font-medium text-forest-700 hover:bg-forest-50 disabled:opacity-60"
+          >
+            {p.downloading ? "Downloading…" : "Download data for the whole span"}
+          </button>
+        )}
       </div>
     </form>
   );

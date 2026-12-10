@@ -108,3 +108,26 @@ describe("out-of-sample call", () => {
     expect(err.message).toBe(detail);
   });
 });
+
+describe("deployment settings", () => {
+  it("asks the API what this deployment is, with a relative URL (works behind the dev proxy and on Vercel)", async () => {
+    const reply = { demo: true, symbols: ["A.NS"], first_date: "2023-01-02", last_date: "2024-12-31" };
+    const { fetch, calls } = fake(200, reply);
+    expect(await createApi(fetch).config()).toEqual(reply);
+    expect(calls[0]?.url).toBe("/api/config");
+  });
+
+  it("never builds an absolute URL unless it is told to: every path starts with /api", async () => {
+    const { fetch, calls } = fake(200, {});
+    const api = createApi(fetch);
+    await Promise.all([api.symbols(), api.config(), api.backtest(DEFAULT_REQUEST), api.dataQuality("A.NS")]);
+    expect(calls.map((c) => c.url).every((u) => u.startsWith("/api/"))).toBe(true);
+  });
+
+  it("shows the server's 403 and 429 messages as they are", async () => {
+    const forbidden = fake(403, { detail: "disabled in the public demo" });
+    await expect(createApi(forbidden.fetch).ingest({ symbols: ["A.NS"], start: "2024-01-01", end: "2024-02-01" })).rejects.toThrow("disabled in the public demo");
+    const limited = fake(429, { detail: "The demo allows 20 runs of this kind per minute per visitor." });
+    await expect(createApi(limited.fetch).backtest(DEFAULT_REQUEST)).rejects.toThrow("20 runs");
+  });
+});

@@ -14,7 +14,9 @@ from pathlib import Path
 
 import pandas as pd
 
-sys.stdout.reconfigure(encoding="utf-8")  # the bar-chart characters crash a default Windows (cp1252) console
+sys.stdout.reconfigure(
+    encoding="utf-8"
+)  # the bar-chart characters crash a default Windows (cp1252) console
 sys.path.insert(0, "src")
 from engine.data.feed import DataFeed
 from engine.data.ingest import ingest

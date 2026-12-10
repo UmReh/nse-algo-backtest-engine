@@ -451,3 +451,31 @@ describe("panel polish 2", () => {
     expect((html.match(/<li class="flex gap-3">/g) ?? []).length).toBe(3);
   });
 });
+
+describe("public demo", () => {
+  const note = "Demo: stored data for 4 NSE stocks, 2023–2024";
+
+  it("hides the download button and the stored-only toggle and shows the demo note", () => {
+    const demo = render(<Sidebar {...sidebarProps} demoNote={note} />);
+    expect(demo).toContain(note);
+    expect(demo).not.toContain("Download data for these symbols");
+    expect(demo).not.toContain("Use stored data only");
+    const normal = render(<Sidebar {...sidebarProps} />);
+    expect(normal).toContain("Download data for these symbols");
+    expect(normal).toContain("Use stored data only");
+    expect(normal).not.toContain("Demo:");
+  });
+
+  it("hides the out-of-sample download button in the demo", () => {
+    const props = { form: { train_start: "2023-01-01", train_end: "2024-01-01", test_start: "2024-01-01", test_end: "2025-01-01", shorts: "5, 10, 20", longs: "30, 50, 100" } as OosForm, symbols: ["A.NS"], loading: false, downloading: false, onForm: noop, onRun: noop, onDownload: noop };
+    expect(render(<OutOfSamplePanel {...props} demo />)).not.toContain("Download data for the whole span");
+    expect(render(<OutOfSamplePanel {...props} />)).toContain("Download data for the whole span");
+  });
+
+  it("starts as a normal (non-demo) panel until the API says otherwise", () => {
+    const api = { symbols: async () => [], config: async () => ({ demo: false, symbols: [], first_date: null, last_date: null }) } as unknown as Api;
+    const html = render(<App api={api} />);
+    expect(html).not.toContain("Demo:");
+    expect(html).toContain("Download data for these symbols");
+  });
+});

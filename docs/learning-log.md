@@ -1153,3 +1153,20 @@ flat, a select left disabled: all caught.
 - Why do risk events use colour pills? A reviewer scanning the panel should see at once whether any limit fired; green means nothing happened, amber means orders were blocked or resized, red means trading stopped.
 
 **How it is tested:** Vitest (89 tests): date and rupee formats, points helper, last-run text, marker text and colours, axis labels and ticks, pills and the tick mark, right-aligned columns, collapsible sections (Data and Strategy open), the pinned button, the empty state, the attribution link. Checked visually at 1440 px and 390 px (1 and 4 symbols). The engine suite and the RELIANCE regression are untouched.
+
+## Public demo deployment (Vercel)
+
+**What I built:** a read-only "demo mode" so the project can run on the web: one Vercel project serving the React panel as static files and the FastAPI app as a Python function. A build script downloads four NSE stocks for 2023-2024, verifies the download and writes one read-only SQLite file into the function bundle; the data is never committed.
+
+**Key concepts:** serverless functions (no writable disk, no shared memory between instances); least privilege for a public service (no downloads, no CORS by default, bounded request size, per-visitor rate limit); failing the build instead of shipping bad data; keeping the deployed dependency set minimal (the runtime needs pandas, fastapi and pydantic; yfinance only runs at build time).
+
+**Design decision and trade-off:** the guards live in the API layer (`src/api/demo.py`) and are switched on by an environment variable, so the same code serves local use and the demo. The rate limiter keeps counts in memory: simple and dependency-free, but on serverless each warm instance has its own count, so it is a speed bump per instance, not a global quota. A global limit needs the host's firewall or a shared store, which I did not add. `yfinance` is imported on first use, so the function never loads it. Dependencies in `pyproject.toml` were split into the three runtime packages and optional `data` and `dev` groups, so the deployment cannot pull in test tools by accident.
+
+**What the checks caught:** the first build script crashed because the stored dates carry a time ("2023-01-02 00:00:00"); the demo rejected the panel's own default out-of-sample start (1 Jan 2023 is not a trading day), fixed with a 5-day tolerance at the edges; on Windows an unclosed SQLite connection kept the file locked.
+
+**Likely interview questions:**
+- How do you protect a public demo of a trading backtester? No downloads or writes (403 and a read-only file), inputs checked against what is stored, small bodies, per-visitor limits, no CORS unless one origin is named, and nothing real behind it: no broker, no keys.
+- Why not just commit the database? Price data has licence limits and it goes stale; fetching at build time keeps the repository code-only and the deploy repeatable.
+- What are the limits of your rate limiter? It is per process, so it does not stop a distributed attack or share counts between instances; the firewall is the real control.
+
+**How it is tested:** `tests/test_demo.py` (24): the 403 and that Yahoo is never called, runs forced offline even when they ask to download, config endpoint, range and symbol errors, grid cap, a read-only database file, 413 and 411, per-visitor limits and the sliding window, CORS with and without an allowed origin, that `yfinance` is never imported by the API, that the Vercel entry point loads even when registered as a package member, the `vercel.json` routing, the git-ignore rules and the minimal requirements. Six mutations (403 removed, offline not forced, range check off, limiter that never blocks, body limit off, CORS open to everyone) were each applied and caught. Vitest (+7): the relative `/api` paths, 403 and 429 messages shown as they are, the demo note, and the hidden download buttons.

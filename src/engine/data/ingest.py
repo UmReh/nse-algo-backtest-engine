@@ -11,7 +11,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pandas as pd
-import yfinance as yf
 
 PRICES = ["open", "high", "low", "close"]
 COLUMNS = [*PRICES, "volume"]
@@ -27,9 +26,17 @@ def init_db(conn: sqlite3.Connection) -> None:
     )
 
 
+def _yfinance():
+    """Imported on first use, so a deployment that only reads stored data (the public demo) does not
+    need yfinance and its dependencies at all."""
+    import yfinance
+
+    return yfinance
+
+
 def fetch_bars(symbol: str, start: str, end: str) -> pd.DataFrame:
     """Fetch daily bars; return lowercase OHLCV columns indexed by calendar date."""
-    raw = yf.Ticker(symbol).history(start=start, end=end, auto_adjust=False)
+    raw = _yfinance().Ticker(symbol).history(start=start, end=end, auto_adjust=False)
     df = raw.rename(columns=str.lower)[COLUMNS]
     df.index = pd.to_datetime(df.index).tz_localize(None).normalize()
     # Yahoo delivers prices that are float32 values widened to float64 (1460.10 arrives as

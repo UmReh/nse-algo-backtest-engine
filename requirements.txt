@@ -1,0 +1,5 @@
+# What the deployed API function installs: only what it needs to read stored data and serve it.
+# (yfinance, uvicorn, pytest and the rest are for local work and the build step; see pyproject.toml.)
+fastapi==0.166.0
+pydantic==2.14.4
+pandas==3.1.2

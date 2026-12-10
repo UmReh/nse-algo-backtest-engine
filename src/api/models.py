@@ -281,3 +281,12 @@ class DataQualityResponse(BaseModel):
 
 class IngestResponse(BaseModel):
     rows_added: dict[str, int]
+
+
+class ConfigOut(BaseModel):
+    """What the panel needs to know about this deployment."""
+
+    demo: bool
+    symbols: list[str] = []
+    first_date: date | None = None
+    last_date: date | None = None

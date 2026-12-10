@@ -1,0 +1,8 @@
+node_modules
+frontend/node_modules
+.venv
+.build-venv
+data
+docs/plans
+*.pyc
+__pycache__

@@ -13,6 +13,7 @@ export interface SidebarProps {
   onSymbolText: (text: string) => void;
   onRun: () => void;
   onDownload: () => void;
+  demoNote?: string; // set in the public demo: data is read-only, so downloads are hidden
   lastRun?: string; // "Last run: 14:05 · 1.2 s", empty before the first run
 }
 
@@ -28,6 +29,11 @@ export function Sidebar(p: SidebarProps) {
     <aside className="flex flex-col border-ivory-300 bg-ivory-50 px-6 pt-6 lg:sticky lg:top-0 lg:h-screen lg:w-[22rem] lg:shrink-0 lg:overflow-y-auto lg:border-r">
       <h1 className="text-3xl font-medium">Algo engine</h1>
       <p className="mb-5 text-sm text-ink-500">Backtest a moving-average strategy on stored NSE data.</p>
+      {p.demoNote ? (
+        <p role="note" className="-mt-2 mb-5 rounded-xl bg-forest-50 px-3 py-2 text-xs font-medium text-forest-800 ring-1 ring-forest-200">
+          {p.demoNote}
+        </p>
+      ) : null}
       <form
         className="flex flex-1 flex-col"
         onSubmit={(e) => {
@@ -73,20 +79,24 @@ export function Sidebar(p: SidebarProps) {
               <input className="field-input" type="date" value={p.form.end} onChange={(e) => p.onForm({ end: e.target.value })} />
             </Field>
           </div>
-          <Toggle
-            label="Use stored data only"
-            hint="Untick to download missing data before the run."
-            checked={p.form.offline}
-            onChange={(offline) => p.onForm({ offline })}
-          />
-          <button
-            type="button"
-            onClick={p.onDownload}
-            disabled={p.downloading}
-            className="w-full rounded-xl border border-forest-600 px-3 py-2 text-sm font-medium text-forest-700 hover:bg-forest-50 disabled:opacity-60"
-          >
-            {p.downloading ? "Downloading…" : "Download data for these symbols"}
-          </button>
+          {p.demoNote ? null : (
+            <>
+              <Toggle
+                label="Use stored data only"
+                hint="Untick to download missing data before the run."
+                checked={p.form.offline}
+                onChange={(offline) => p.onForm({ offline })}
+              />
+              <button
+                type="button"
+                onClick={p.onDownload}
+                disabled={p.downloading}
+                className="w-full rounded-xl border border-forest-600 px-3 py-2 text-sm font-medium text-forest-700 hover:bg-forest-50 disabled:opacity-60"
+              >
+                {p.downloading ? "Downloading…" : "Download data for these symbols"}
+              </button>
+            </>
+          )}
         </Group>
 
         <Group title="Strategy" defaultOpen>

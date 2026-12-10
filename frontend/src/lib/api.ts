@@ -2,6 +2,7 @@
 // `createApi` takes the fetch function and a base URL so tests can run it without a network.
 
 import type {
+  AppConfig,
   BacktestRequest,
   BacktestResponse,
   DataQuality,
@@ -59,6 +60,7 @@ export function createApi(fetchImpl: FetchLike = (i, o) => fetch(i, o), baseUrl 
   });
 
   return {
+    config: () => request<AppConfig>("/api/config"),
     symbols: () => request<SymbolInfo[]>("/api/symbols"),
     dataQuality: (symbol: string) =>
       request<DataQuality>(`/api/data-quality/${encodeURIComponent(symbol)}`),

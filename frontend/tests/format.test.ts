@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   CSV_COLUMNS,
   money,
-  moneyCompact, moneyWhole, plural, pointsVsBuyHold, lastRunText,
+  moneyCompact, moneyWhole, plural, demoNote, pointsVsBuyHold, lastRunText,
   percent,
   plainNumber,
   shortDate,
@@ -206,5 +206,14 @@ describe("plural", () => {
     expect(plural(1, "trading day")).toBe("1 trading day");
     expect(plural(246, "trading day")).toBe("246 trading days");
     expect(plural(2, "entry", "entries")).toBe("2 entries");
+  });
+});
+
+describe("demo note", () => {
+  it("words what the demo holds from what the API reports", () => {
+    const four = ["A", "B", "C", "D"];
+    expect(demoNote({ symbols: four, first_date: "2023-01-02", last_date: "2024-12-31" })).toBe("Demo: stored data for 4 NSE stocks, 2023–2024");
+    expect(demoNote({ symbols: ["A"], first_date: "2024-01-01", last_date: "2024-12-31" })).toBe("Demo: stored data for 1 NSE stock, 2024");
+    expect(demoNote({ symbols: four, first_date: null, last_date: null })).toBe("Demo: stored data for 4 NSE stocks");
   });
 });

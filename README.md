@@ -70,7 +70,7 @@ Python 3.11+ and a recent Node (developed on Node 24). The commands below are fo
 ```bash
 # one-time setup
 py -3.11 -m venv .venv
-.venv/Scripts/python -m pip install -e .
+.venv/Scripts/python -m pip install -e ".[dev]"      # engine + API, plus yfinance, pytest, ruff, uvicorn
 
 # command line: download data (first run), backtest, print the report
 .venv/Scripts/python scripts/run_backtest.py RELIANCE.NS --start 2024-01-01 --end 2025-01-01
@@ -88,13 +88,13 @@ Useful CLI options: `--short/--long` (MA windows), `--sizing fixed|risk`, `--no-
 ## Testing
 
 ```bash
-.venv/Scripts/python -m pytest -q          # 364 tests
+.venv/Scripts/python -m pytest -q          # 388 tests
 .venv/Scripts/python -m ruff check .
-cd frontend && npm test                # 92 Vitest tests
+cd frontend && npm test                # 99 Vitest tests
 cd frontend && npm run typecheck && npm run build
 ```
 
-- **364 Python tests** (one file per module, small hand-made datasets whose answers can be checked by hand) and **92 Vitest tests** (API client, formatting, CSV, components rendered to HTML, and drift-guard tests that read the Python source so the UI cannot silently disagree with the engine).
+- **388 Python tests** (one file per module, small hand-made datasets whose answers can be checked by hand) and **99 Vitest tests** (API client, formatting, CSV, components rendered to HTML, and drift-guard tests that read the Python source so the UI cannot silently disagree with the engine).
 - **No look-ahead, tested at several levels:** the feed exposes no future bars; indicators and signals do not change when later bars are made wild; an end-to-end test changes future bars and checks nothing before them moves; the out-of-sample test **scrambles the test period** and asserts the training choice and in-sample numbers are identical, and records every date range the engine was given.
 - **Mutation checks by hand:** after writing tests I deliberately broke the code (for example ignored volatility in the slippage model, skipped the risk manager, removed a cost) and confirmed the tests failed, then confirmed the mutation had really been applied. This is manual, not an automated mutation-testing tool.
 - Regression: RELIANCE 2024 with default settings must stay at ₹97,350.46, with a byte-identical trade log.
@@ -125,6 +125,23 @@ other); `--trade-log PATH` overrides the location. Blank means "not applicable".
 Entries that were cancelled (the bar opened at or below the planned stop) never filled, so they are not trades and
 do not appear in the file; the report counts them.
 
+## Live demo
+
+**Live demo: _link goes here after the first deploy_** (a read-only demo: four NSE stocks, 2023-2024, no downloads).
+
+It is one Vercel project: the React panel as static files and the FastAPI app as a Python function (`api/index.py`). The demo database is **never stored in this repository**. During the Vercel build, `scripts/build_demo_data.py` downloads RELIANCE.NS, TCS.NS, HDFCBANK.NS and INFY.NS for 2023-01-01 to 2025-01-01 with yfinance, checks the download is complete (enough rows, the right dates, no data-quality errors), and writes one read-only SQLite file (about 200 KB) into the function bundle. `*.db` is git-ignored, and the build fails rather than shipping an empty database if Yahoo blocks the build machine. Because the demo downloads fresh data, numbers can differ from the ones above by a few paise (the RELIANCE run shows 97,350.42 instead of 97,350.46).
+
+With `DEMO_MODE=1`:
+- `POST /api/ingest` answers 403 "disabled in the public demo", runs always use the stored data, and the panel hides the download buttons and shows "Demo: stored data for 4 NSE stocks, 2023-2024".
+- Symbols and dates are checked against what is stored, with a message that names the available range. The out-of-sample grid is capped at 16 window pairs.
+- Request bodies are capped at 16 KB, there are no CORS permissions unless you set `ALLOWED_ORIGINS` (the panel and API share one site), and each visitor gets 20 backtests and 4 out-of-sample checks per minute (429 after that). That limit is kept in memory, so on a serverless host it is per warm instance, not global; for a hard global limit add a rule in Vercel's firewall.
+
+Deploy steps:
+1. Push this repository to GitHub and import it in Vercel (**Root Directory:** `./`, **Framework Preset:** Other). `vercel.json` supplies the install command, the build command (`scripts/vercel_build.sh`), the output folder (`frontend/dist`) and the `/api/*` routing.
+2. Add the environment variable `DEMO_MODE` = `1` (optionally `ALLOWED_ORIGINS` if another site must call the API).
+3. Deploy. The function installs only `requirements.txt` (fastapi, pydantic, pandas; about 172 MB unzipped for Linux, under Vercel's 250 MB limit). yfinance is used only by the build step (`requirements-build.txt`).
+4. To try the demo configuration locally: `.venv/Scripts/python scripts/build_demo_data.py`, then `DEMO_MODE=1 .venv/Scripts/python -m uvicorn --app-dir api index:app --port 8001` and, in `frontend/`, `API_URL=http://127.0.0.1:8001 npm run dev`.
+
 ## Limitations and next steps
 
 - **Prices:** Yahoo's close is adjusted for splits and bonuses but **not for dividends**, so share counts differ from what was really tradeable (returns and signals are fine). Total-return prices would be better.
@@ -138,7 +155,9 @@ do not appear in the file; the report counts them.
 
 ```
 src/engine/    events, data (ingest, quality, feed), strategy, risk, execution, portfolio, metrics, runner, out_of_sample
-src/api/       FastAPI layer (validation and routing only)
+src/api/       FastAPI layer (validation, routing, demo-mode guards)
+api/index.py   Vercel entry point (exposes the same app)
+vercel.json    deployment: static panel + Python function
 frontend/      React + Vite + TypeScript panel (Tailwind, Recharts, lightweight-charts)
 scripts/       command-line entry points and the demo
 tests/         one test file per module
