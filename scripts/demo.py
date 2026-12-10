@@ -11,16 +11,19 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
+
 sys.path.insert(0, "src")
 from engine.data.feed import DataFeed
 from engine.data.ingest import ingest
 from engine.data.quality import check_bars, load_bars
-from engine.events import FillEvent, MarketEvent, OrderEvent, Side
+from engine.engine import run_backtest
+from engine.events import FillEvent, MarketEvent, OrderEvent, Side, SignalEvent, SignalType
 from engine.execution.sim_broker import SimBroker
 from engine.logging_setup import log_event, setup_logging
-from engine.metrics import compute_metrics
 from engine.portfolio import Portfolio
 from engine.risk.manager import ApprovedOrder, RiskManager
+from engine.strategy.base import Strategy
 from engine.strategy.ma_crossover import MACrossover
 
 symbol, start, end = (
@@ -243,21 +246,10 @@ try:
 except TypeError as e:
     print(f"raw OrderEvent straight to the broker -> TypeError: {e}")
 
-title("Chunk 9: metrics on a full preview run (demo-only loop; the real engine is Chunk 11)")
+title("Chunk 9: metrics (computed here from the real engine run; the engine itself is Chunk 11)")
 INITIAL = 100_000
-pf4, risk4, broker4 = Portfolio(INITIAL), RiskManager(), SimBroker()
-strat, feed = MACrossover(10, 30), DataFeed(symbol, df)
-while (b := feed.next_bar()) is not None:
-    for f in broker4.on_bar(b):
-        pf4.on_fill(f)
-    pf4.on_bar(b)
-    risk4.check_equity(pf4.equity)
-    s = strat.on_bar(b)
-    o = pf4.order_from_signal(s) if s is not None else None
-    d = risk4.review(o, b.close, pf4) if o is not None else None
-    if d is not None and d.approved:
-        broker4.submit(d.approved)
-m = compute_metrics(pf4.equity_curve, pf4.closed_trades, INITIAL)
+full_run = run_backtest(symbol, df, MACrossover(10, 30), INITIAL)
+pf4, m = full_run.portfolio, full_run.metrics
 print(f"{symbol}, MA 10/30, {len(df)} bars, start cash {INITIAL:,}\n")
 print(f"final equity   {m.final_equity:>12,.2f}")
 print(f"total return   {m.total_return:>12.2%}")
@@ -297,3 +289,59 @@ h1, h2 = (
     hashlib.sha256(Path(f"data/demo_run{i}.log").read_bytes()).hexdigest()[:16] for i in (1, 2)
 )
 print(f"\nRun it a second time: checksum run1={h1}  run2={h2}  identical: {h1 == h2}")
+
+title("Chunk 11: the real engine loop")
+print("A) Hand-checkable story (zero costs): buy signal on day 1, exit signal on day 3\n")
+rows = [(100, 100), (102, 105), (106, 110), (108, 108)]
+story = pd.DataFrame(
+    [
+        (date(2024, 1, 1 + i), o, max(o, c) + 1, min(o, c) - 1, c, 100)
+        for i, (o, c) in enumerate(rows)
+    ],
+    columns=["date", "open", "high", "low", "close", "volume"],
+).assign(date=lambda d: pd.to_datetime(d["date"]))
+
+
+class Scripted(Strategy):
+    def on_bar(self, bar):
+        kind = {date(2024, 1, 1): SignalType.LONG, date(2024, 1, 3): SignalType.EXIT}.get(bar.date)
+        return SignalEvent(bar.symbol, bar.date, kind) if kind else None
+
+
+setup_logging("data/story.log")
+res = run_backtest("X", story, Scripted(), broker=SimBroker(0, 0, 0))
+print("\nfills:", [(f.date.isoformat(), f.side.value, f.quantity, f.price) for f in res.fills])
+print("hand check: bought 100 at day-2 OPEN 102, sold at day-4 OPEN 108 -> (108-102) x 100 = 600")
+print(
+    f"engine says: closed-trade P&L = {res.portfolio.closed_trades}, final equity = {res.metrics.final_equity:,.2f}"
+)
+
+setup_logging(level=logging.WARNING)
+print("\nB) No look-ahead experiment on real data: scramble the LAST 30 bars, rerun, compare")
+scrambled = df.copy()
+cut = len(df) - 30
+scrambled.loc[cut:, ["open", "high", "low", "close"]] *= 3  # absurd future prices
+a = run_backtest(symbol, df, MACrossover(10, 30))
+b = run_backtest(symbol, scrambled, MACrossover(10, 30))
+ca, cb = a.portfolio.equity_curve, b.portfolio.equity_curve
+first_diff = next((i for i, (x, y) in enumerate(zip(ca, cb)) if x != y), None)
+print(
+    f"scrambled from bar {cut} ({df['date'].iloc[cut]:%Y-%m-%d}); curves identical before that: {ca[:cut] == cb[:cut]}"
+)
+print(
+    f"first difference at bar {first_diff} ({ca[first_diff][0]})  -> the engine never used future data"
+)
+
+print("\nC) Audit trail for one real trade (from the JSON log):")
+setup_logging("data/real_run.log")
+logging.getLogger("engine").handlers[0].setLevel(logging.WARNING)  # demo only: keep console quiet
+run_backtest(symbol, df, MACrossover(10, 30))
+setup_logging(level=logging.WARNING)
+lines = Path("data/real_run.log").read_text(encoding="utf-8").splitlines()
+print(f"(full log: data/real_run.log, {len(lines)} lines)  Showing the first BUY, signal to fill:")
+sig = next(i for i, ln in enumerate(lines) if '"kind": "LONG"' in ln)
+fill = next(i for i in range(sig, len(lines)) if '"event": "fill"' in lines[i])
+for ln in [lines[sig - 1]] + [
+    x for x in lines[sig : fill + 1] if '"event": "market"' not in x or x is lines[fill - 1]
+]:
+    print(" ", ln)

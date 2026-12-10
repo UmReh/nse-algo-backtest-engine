@@ -294,3 +294,35 @@ modules were not changed: the engine will log each risk Decision with its reason
 expected fields and ISO dates; risk-manager messages are captured with the right logger name; calling
 setup twice does not duplicate lines; two identical runs give byte-identical files; the log level is
 respected; a missing folder is created and the console line is readable.
+
+## Chunk 11 — The engine loop (`src/engine/engine.py`)
+
+**What I built:** `run_backtest(symbol, bars, strategy, ...)` wires feed, broker, portfolio, risk
+manager, strategy, metrics and logging into one event loop and returns metrics, the final portfolio
+and the fills. Per bar: fills from earlier orders at this open -> mark to close -> kill-switch check
+-> strategy -> sized order -> risk review -> queue for the next bar. Every step is logged.
+
+**Key concepts:** event-driven loop, dependency injection, ordering of events within a bar (fill
+before decide), end-to-end tests, audit trail, the same loop reusable for paper trading.
+
+**Design decision and trade-off:** Fills are processed before the strategy sees the bar, so an order
+decided on bar t can only fill at bar t+1's open. Components are passed in (risk, broker defaults),
+which is what lets tests substitute spies and lets v3 swap the feed/broker. An open position at the
+end is left unsold and valued at the last close (a forced sale would invent a trade); an order on the
+last bar never fills. The engine does not configure logging: the caller does.
+
+**Likely interview questions:**
+- Walk me through one bar of the loop. Fills at the open -> mark-to-market -> kill-switch check ->
+  strategy on the bar -> portfolio sizes an order -> risk approves/resizes/rejects -> broker queues it
+  for the next bar.
+- How do you know there is no look-ahead bias? The feed only emits the current bar, the broker fills
+  at a later bar, and an end-to-end test changes all future bars and shows nothing before them changes.
+- How would you run this on live data? Replace the feed and broker; strategy, portfolio and risk
+  code are unchanged because they only consume events.
+
+**How it is tested:** `tests/test_engine.py` (end to end): a four-bar story worked by hand
+(buy 100 at the day-2 open of 102, sell at the day-4 open of 108, P&L exactly 600, final equity
+100,600); fills at the next open, not the signal close; changing the last bars changes nothing before
+them; every order reaching the broker was approved by risk (spy); a risk manager that rejects
+everything gives zero trades; a tripped kill switch stops trading; EXIT without a position does
+nothing; no signals leaves equity flat; two runs give identical results and byte-identical logs.
