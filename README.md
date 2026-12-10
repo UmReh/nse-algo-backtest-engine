@@ -28,6 +28,10 @@ is checked before the strategy each bar, so a stop and an MA exit on the same ba
 open position its average cost, stop and unrealised P&L.
 `--daily-loss-limit` (percent, default 3, `0` = off): if a day ends more than this far below its starting equity,
 buy orders decided that day are rejected; sells and stop exits are still allowed and the next day starts fresh.
+`--slippage flat|vol` (default `flat`) chooses the slippage model: `flat` costs 0.05% of the price on every fill; `vol` costs
+`max(0.05%, k x ATR/close)` with `--slippage-k` (default 0.05), so fills get worse when the stock is volatile, and a quiet stock is never cheaper than
+under the flat model. It applies to every fill, stop exits included, and uses only the ATR known before the bar being filled. The report shows the total
+slippage paid (it is already inside the fill prices, so P&L and the trade log include it).
 `--max-positions N` (default 3, `0` = off) and `--max-invested PCT` (default 60, `0` = off) are the portfolio-wide caps for
 several symbols. `--max-position` (default 0.20, ONE symbol's cap): the risk manager's cap on a position's value as a share of equity. With the default
 cap, `risk` sizing is usually cut back by the cap (on RELIANCE the 2% rule asks for 50-65% of equity), so the cap,
@@ -102,10 +106,9 @@ untick "Use stored data only"). If the API is not running the panel says how to 
 Other commands (in `frontend/`): `npm test` (Vitest: API client, formatting, CSV, components rendered to HTML), `npm run typecheck`,
 `npm run build`, and `npm run css:watch` in a third terminal if you change Tailwind classes while the dev server runs.
 
-Honest notes: the panel needs internet only for the Inter and Newsreader web fonts (it falls back to system fonts). The React
+The sidebar has the slippage model (flat 0.05% or volatility-based with its k) and the results show the total slippage paid. Honest notes: the panel needs internet only for the Inter and Newsreader web fonts (it falls back to system fonts). The React
 components are compiled by Vite but not type-checked, because `@types/react` is not one of the approved packages; the typed library
-files (types, API client, formatting) are checked by `npm run typecheck`. The slippage control is a placeholder until the slippage
-chunk.
+files (types, API client, formatting) are checked by `npm run typecheck`. Slippage is a real control now (flat or volatility-based).
 
 ## Multiple symbols
 

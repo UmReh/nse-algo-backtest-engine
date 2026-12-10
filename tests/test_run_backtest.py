@@ -322,3 +322,27 @@ def test_risk_pct_option_is_validated_and_shown(db, tmp_path, capsys):
     for bad in ("0", "101", "-1"):
         assert run(db, tmp_path, "--risk-pct", bad) == 1
         assert "--risk-pct" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------ slippage (Chunk 22)
+def test_report_shows_the_slippage_paid_and_which_model(db, tmp_path, capsys):
+    assert run(db, tmp_path) == 0
+    line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("Slippage paid"))
+    assert "flat 0.05% of the price" in line and float(line.split()[2].replace(",", "")) > 0
+    assert run(db, tmp_path, "--slippage", "vol", "--slippage-k", "0.2") == 0
+    vol_line = next(
+        x for x in capsys.readouterr().out.splitlines() if x.startswith("Slippage paid")
+    )
+    assert "volatility model: max(0.05%, 0.2 x ATR/close)" in vol_line
+
+
+def test_slippage_options_are_validated(db, tmp_path, capsys):
+    assert run(db, tmp_path, "--slippage-k", "-1") == 1
+    assert "--slippage-k" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        run(db, tmp_path, "--slippage", "weird")
+
+
+def test_the_portfolio_report_also_shows_the_slippage_paid(db2, tmp_path, capsys):
+    assert run2(db2, tmp_path, "--slippage", "vol") == 0
+    assert "Slippage paid" in capsys.readouterr().out

@@ -27,6 +27,11 @@ export function MetricCards({ data }: { data: BacktestResponse }) {
         value={m.pct_bars_invested === null ? "n/a" : percent(m.pct_bars_invested, 0)}
         sub={m.avg_equity_invested === null ? undefined : `${percent(m.avg_equity_invested, 1)} of equity on average`}
       />
+      <Card
+        label="Slippage paid"
+        value={money(data.slippage_paid)}
+        sub={`${data.config.slippage === "vol" ? `Volatility model, k = ${data.config.slippage_k}` : "Flat 0.05%"}; already inside the fill prices`}
+      />
     </section>
   );
 }

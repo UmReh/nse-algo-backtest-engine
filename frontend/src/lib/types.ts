@@ -2,6 +2,7 @@
 // The panel only displays what the API returns: nothing here is computed in the browser.
 
 export type Sizing = "fixed" | "risk";
+export type Slippage = "flat" | "vol";
 
 export interface BacktestRequest {
   symbols: string[];
@@ -18,6 +19,8 @@ export interface BacktestRequest {
   max_invested_pct: number; // 0 = off
   daily_loss_limit_pct: number; // 0 = off
   kill_switch_pct: number;
+  slippage: Slippage; // "flat" 0.05%, or "vol": max(0.05%, k x ATR/close)
+  slippage_k: number;
   offline: boolean; // true: stored data only
 }
 
@@ -142,6 +145,7 @@ export interface BacktestResponse {
   risk: RiskEvents;
   trades: Trade[];
   equity_curve: EquityPoint[];
+  slippage_paid: number; // total rupees slippage cost, already inside the fill prices
   chart: ChartData;
   warnings: Record<string, Issue[]>;
   downloaded: Record<string, number>;

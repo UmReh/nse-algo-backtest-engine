@@ -31,7 +31,7 @@ def test_response_has_everything_the_panel_needs(client):
     assert r.status_code == 200
     body = r.json()
     assert set(body) == {"config", "symbols", "dates", "metrics", "per_symbol", "equal_weight_buy_and_hold",
-                         "stop_exits", "risk", "trades", "equity_curve", "chart", "warnings", "downloaded"}  # fmt: skip
+                         "stop_exits", "risk", "trades", "equity_curve", "slippage_paid", "chart", "warnings", "downloaded"}  # fmt: skip
     assert body["symbols"] == ["X.NS", "Y.NS"] and body["dates"] == len(ZIGZAG)
     assert [r["symbol"] for r in body["per_symbol"]] == ["X.NS", "Y.NS"]
     assert len(body["equity_curve"]) == len(ZIGZAG) and body["downloaded"] == {}
@@ -379,3 +379,34 @@ def test_out_of_sample_bad_input_is_a_400_with_a_message(oos_client, change):
 def test_out_of_sample_overlap_message_names_the_rule(oos_client):
     r = oos_client.post("/api/out-of-sample", json={**OOS_BODY, "test_start": "2023-06-01"})
     assert "no overlap" in r.json()["detail"]
+
+
+# ------------------------------------------------------------ slippage (Chunk 22)
+def test_slippage_defaults_to_flat_and_the_response_reports_what_was_paid(client):
+    body = client.post("/api/backtest", json=BODY).json()
+    assert body["config"]["slippage"] == "flat" and body["config"]["slippage_k"] == 0.05
+    assert isinstance(body["slippage_paid"], float) and body["slippage_paid"] > 0
+
+
+def test_vol_slippage_costs_more_and_matches_the_cli(client, db, tmp_path, capsys):
+    flat = client.post("/api/backtest", json=BODY).json()
+    vol = client.post("/api/backtest", json={**BODY, "slippage": "vol", "slippage_k": 0.2}).json()
+    assert vol["slippage_paid"] > flat["slippage_paid"]
+    cli_args = ["X.NS", "Y.NS", "--db", str(db), "--offline", "--end", "2024-03-01", "--short", "2", "--long", "3",
+                "--sizing", "fixed", "--slippage", "vol", "--slippage-k", "0.2",
+                "--log-file", str(tmp_path / "run.log"), "--trade-log", str(tmp_path / "t.csv")]  # fmt: skip
+    assert cli.main(cli_args) == 0
+    printed = capsys.readouterr().out
+    line = next(x for x in printed.splitlines() if x.startswith("Slippage paid"))
+    assert f"{vol['slippage_paid']:,.2f}" in line
+    assert f"{vol['metrics']['final_equity']:,.2f}" in printed
+
+
+@pytest.mark.parametrize("change", [{"slippage": "weird"}, {"slippage_k": -0.1}, {"slippage_k": 2}])
+def test_bad_slippage_input_is_a_400(client, change):
+    assert client.post("/api/backtest", json={**BODY, **change}).status_code == 400
+
+
+def test_the_out_of_sample_endpoint_accepts_the_slippage_setting_too(oos_client):
+    r = oos_client.post("/api/out-of-sample", json={**OOS_BODY, "slippage": "vol"})
+    assert r.status_code == 200 and r.json()["config"]["slippage"] == "vol"

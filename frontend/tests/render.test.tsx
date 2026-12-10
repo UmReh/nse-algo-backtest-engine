@@ -243,3 +243,26 @@ describe("tabs", () => {
     expect(html).not.toContain("Out-of-sample check");
   });
 });
+
+describe("slippage controls and card", () => {
+  it("offers both models and only asks for k when the volatility model is chosen", () => {
+    const flat = render(<Sidebar {...sidebarProps} />);
+    expect(flat).toContain("Flat 0.05%");
+    expect(flat).toContain("Volatility-based");
+    expect(flat).not.toContain("k (× ATR/close)");
+    expect(flat).not.toMatch(/<select[^>]*disabled[^>]*>\s*<option value="flat"/);
+    const vol = render(<Sidebar {...sidebarProps} form={{ ...DEFAULT_REQUEST, slippage: "vol", slippage_k: 0.2 }} />);
+    expect(vol).toContain("k (× ATR/close)");
+    expect(vol).toContain("grows when the stock is volatile");
+    expect(vol).toContain("value=\"0.2\"");
+  });
+
+  it("shows the total slippage paid with the model that produced it", () => {
+    const flat = render(<MetricCards data={sample} />);
+    expect(flat).toContain("Slippage paid");
+    expect(flat).toContain("₹131.17");
+    expect(flat).toContain("Flat 0.05%; already inside the fill prices");
+    const vol = { ...sample, config: { ...sample.config, slippage: "vol" as const, slippage_k: 0.1 } };
+    expect(render(<MetricCards data={vol} />)).toContain("Volatility model, k = 0.1");
+  });
+});

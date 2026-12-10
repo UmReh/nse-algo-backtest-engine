@@ -1056,3 +1056,48 @@ method and its error message, grid-text parsing, settings without dates and wind
 both verdict states (warning with each reason, no warning), the chosen badge on the right row, the form, and the tabs. Mutation checks: training runs allowed to
 read the test period (2 tests), ranking by the test Sharpe (3 tests), a missing return tie-break, a warning at exactly 1.0, the test run using the wrong pair,
 an inverted warning banner, a wrong highlighted row (not caught at first, so the test was tightened), settings leaking dates: all caught.
+
+## Chunk 22 — Volatility-based slippage (`sim_broker.py`, `engine.py`, `runner.py`, CLI, API, panel)
+
+**What I built:** A second slippage model next to the flat one. `flat`: 0.05% of the price on every fill (unchanged, and still the default). `vol`:
+`max(0.05%, k x ATR/close)` with k configurable (default 0.05). It applies to every fill, stop exits included. Each fill now records what slippage cost in rupees
+and the result carries the total (`slippage_paid`). CLI: `--slippage flat|vol` and `--slippage-k`; API: `slippage` and `slippage_k` on every run request (so also on
+the out-of-sample check) and `slippage_paid` in the response; panel: the slippage control (previously a disabled placeholder) works, shows `k` for the volatility model,
+and a "Slippage paid" card appears in the results.
+
+**Key concepts:** slippage as a function of volatility (a rough stand-in for market impact and gap risk), a cost floor, ATR/close as a normalised volatility measure,
+look-ahead in cost models, separating "price including the cost" from "the cost itself".
+
+**Design decision and trade-off:**
+- *The default stays flat.* Making `vol` the default would silently change every headline number from earlier chunks. The new model is one flag away; flipping the default
+  later is a one-word change. (Chunk 22's brief said "keep the flat model as an option"; I read "keep" as "not removed" and left the existing default alone.)
+- *The floor.* `max(0.05%, k x vol)` means a quiet stock never gets cheaper than under the flat model, so the new model is the old one plus an extra cost on volatile days. With
+  k = 0.05 the floor wins below 1% a day, and at 2% and 4% a day slippage is 0.10% and 0.20%.
+- *No look-ahead.* The volatility is the ATR at the PREVIOUS close divided by the previous close, which is what a trader knew at the open. A test makes the bar being filled
+  absurdly wide (high 130) and shows the slippage does not change, with a control showing that a wide bar BEFORE it does. I also tried a mutation that feeds the filled bar's own
+  ATR into the broker; two tests caught it.
+- *No ATR yet means the floor,* so early fills in a run are not given a made-up volatility.
+- *Slippage lives inside the fill price, and its rupee cost is recorded separately.* P&L, the trade log and the equity curve are unchanged in structure (the CSV has no new column, so
+  the flat-mode regression stays byte-identical); the report shows the total paid.
+- *k is a modelling assumption, not a measured value.* 0.05 means "slippage is 5% of a typical day's move"; the right value depends on the instrument, the order size and the
+  liquidity, none of which this model knows. It is a stress-test knob as much as a model.
+
+**What the real data showed:** RELIANCE, one year, same trades: flat 97,350.46 with 74.87 of slippage; volatility k = 0.05: 97,294.17 with 131.17; k = 0.20: 96,972.30 with 515.28.
+The four-stock portfolio: flat 94,701.46 (250.94 of slippage), volatility 94,489.71 (462.68). Slippage roughly doubles under the volatility model at k = 0.05, and the result moves by
+tens to hundreds of rupees on a 100,000 account: small, because these trades are small (about 20% of equity at most) and few. It would matter far more with more trades or larger size.
+
+**Likely interview questions:**
+- Why does slippage depend on volatility? When prices move more between your decision and your fill, the expected gap between the price you wanted and the price you got is larger; wide
+  markets also have thinner books. A flat percentage understates costs exactly when they are highest.
+- Why a floor? So the volatility model never says trading is cheaper than the baseline; it only adds cost in volatile conditions.
+- How do you avoid look-ahead in a cost model? Use only information available before the fill: the previous bar's ATR and close, never the range of the bar being filled.
+- What would a better model include? Order size relative to volume (market impact), the bid-ask spread, time of day; none of which daily bars provide.
+- How do you separate "price with slippage" from "slippage paid"? Record the cost on the fill: the price already includes it (so P&L is right), and the total is reported so costs are visible.
+
+**How it is tested:** `tests/test_sim_broker.py` (+5): the rate rule by hand (ATR/close 4% and k 0.05 gives 0.20%; 0.5% falls back to the 0.05% floor; no ATR gives the floor; k = 0 or flat mode ignores volatility),
+fills (a buy at 100 fills at 100.2 and a sell at 99.8, 20 rupees of slippage each way), a stop exit pays it (96 becomes 95.808, 38.4 of slippage), flat numbers exactly as before whatever volatility is passed, bad settings
+rejected. `tests/test_engine.py` (+5): flat reproduces the old numbers exactly (entry 100.05, stop exit 95.952, 19.6 total); vol on an ATR of exactly 2: entry 100.1, stop exit 95.905714 (ATR 27.5/14 after the quiet
+bar), total about 38.86; vol costs more and lowers the result with the same trades; the filled bar's own range is excluded (with a control); no ATR means the floor. Runner, CLI and API: the setting reaches the broker,
+the report line names the model, validation, API and CLI print the same slippage and final equity, defaults, 400s, and the out-of-sample endpoint accepts it. Vitest (+3): both models offered, `k` only for the volatility
+model, the card with its model text, defaults equal to the API's. Mutation checks: vol ignoring volatility (8 tests), no floor, stops not paying it, a look-ahead version, a permanently shown k field, a card that always says
+flat, a select left disabled: all caught.

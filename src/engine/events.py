@@ -80,6 +80,7 @@ class FillEvent:
     stop_price: float | None = (
         None  # copied from the buy order; the portfolio keeps it with the position
     )
+    slippage: float = 0.0  # what slippage cost in rupees: |fill price - reference price| x quantity
 
     def __post_init__(self) -> None:
         if self.quantity <= 0:

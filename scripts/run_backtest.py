@@ -46,6 +46,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                    help="max number of open positions at once (several symbols); 0 = off")  # fmt: skip
     p.add_argument("--max-invested", type=float, default=60.0,
                    help="percent: max total value of all positions (plus cash reserved for pending buys) as a share of equity; 0 = off")  # fmt: skip
+    p.add_argument("--slippage", choices=["flat", "vol"], default="flat",
+                   help="flat: 0.05%% of the price; vol: max(0.05%%, k x ATR/close), so it grows when the stock is volatile")  # fmt: skip
+    p.add_argument("--slippage-k", type=float, default=0.05,
+                   help="k of the volatility model (default 0.05): slippage = k x ATR/close, never below 0.05%%")  # fmt: skip
     p.add_argument("--db", default="data/market.db")
     p.add_argument("--log-file", default="data/run.log")
     p.add_argument("--trade-log", default=None, metavar="PATH",
@@ -86,6 +90,12 @@ def sizing_text(args: argparse.Namespace) -> str:
     return f"{args.sizing} ({how}), position cap {args.max_position:.0%} of equity"
 
 
+def slippage_line(args: argparse.Namespace, out: RunOutput) -> str:
+    model = ("flat 0.05% of the price" if args.slippage == "flat"
+             else f"volatility model: max(0.05%, {args.slippage_k:g} x ATR/close)")  # fmt: skip
+    return f"Slippage paid  {out.result.slippage_paid:>14,.2f}   ({model}; already inside the fill prices)"
+
+
 def daily_limit_line(args: argparse.Namespace, out: RunOutput) -> str:
     if args.daily_loss_limit == 0:
         return "Daily loss limit            off"
@@ -113,6 +123,7 @@ def report_single(args: argparse.Namespace, out: RunOutput) -> None:
     print(f"Closed trades  {m.num_trades:>14}   win rate {m.win_rate:.0%}")
     exits = sum(f.side.value == "SELL" for f in result.fills)
     print(f"Stop exits     {len(result.stop_fills):>14}   of {exits} exits")
+    print(slippage_line(args, out))
     print(daily_limit_line(args, out))
     if result.cancelled_entries:
         print(
@@ -180,6 +191,7 @@ def report_portfolio(args: argparse.Namespace, out: RunOutput) -> None:
     print(
         f"Closed trades  {m.num_trades:>14}   win rate {m.win_rate:.0%}   stop exits {s.stop_exits}"
     )
+    print(slippage_line(args, out))
     print(f"Exposure       {m.pct_bars_invested:>14.0%}   of dates with any position; on average "
           f"{m.avg_equity_invested:.1%} of equity")  # fmt: skip
     print(f"Buy and hold   {s.equal_weight_buy_and_hold:>14.2%}   (equal-weight average of the symbols; "
@@ -207,6 +219,8 @@ def main(argv: list[str] | None = None) -> int:
         return fail("need 0 < --short < --long")
     if not 0 <= args.daily_loss_limit < 100:
         return fail("need 0 <= --daily-loss-limit < 100 (percent; 0 turns it off)")
+    if args.slippage_k < 0:
+        return fail("need --slippage-k >= 0")
     if not 0 < args.risk_pct <= 100:
         return fail("need 0 < --risk-pct <= 100")
     if not 0 < args.max_position <= 1:
@@ -224,6 +238,8 @@ def main(argv: list[str] | None = None) -> int:
         cash=args.cash,
         sizing=args.sizing,
         risk_per_trade=args.risk_pct / 100,
+        slippage=args.slippage,
+        slippage_k=args.slippage_k,
         use_stops=not args.no_stops,
         max_position=args.max_position,
         daily_loss_limit=args.daily_loss_limit / 100 or None,  # 0 means off

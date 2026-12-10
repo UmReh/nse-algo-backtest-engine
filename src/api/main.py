@@ -66,6 +66,8 @@ def base_config(req: RunSettings, db: str) -> RunConfig:
         max_positions=req.max_positions or None,
         max_invested=req.max_invested_pct / 100 or None,
         kill_switch=req.kill_switch_pct / 100,
+        slippage=req.slippage,
+        slippage_k=req.slippage_k,
         db=db,
         offline=req.offline,
     )
@@ -175,6 +177,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
             equity_curve=[
                 EquityPoint(date=d, equity=e) for d, e in out.result.portfolio.equity_curve
             ],
+            slippage_paid=out.result.slippage_paid,
             chart=ChartOut(
                 equity=[DatedValue(date=d, value=v) for d, v in chart.equity],
                 drawdown=[DatedValue(date=d, value=v) for d, v in chart.drawdown],

@@ -103,3 +103,25 @@ def test_download_step_reports_rows_per_symbol_and_wraps_failures(tmp_path, monk
     ]
     with pytest.raises(RunError, match="download failed for BAD.NS: boom"):
         run_config(config(tmp_path / "m2.db", symbols=("BAD.NS",), offline=False))
+
+
+# ------------------------------------------------------------ slippage setting (Chunk 22)
+def test_the_slippage_setting_reaches_the_broker_and_costs_more_in_vol_mode(tmp_path):
+    from test_out_of_sample import make_db as long_db
+    from test_out_of_sample import wave
+
+    db = long_db(tmp_path / "s.db", {"X.NS": wave(200)})
+    shared = {"symbols": ("X.NS",), "start": "2023-01-01", "end": "2023-12-31", "sizing": "fixed"}
+    flat = run_config(config(db, **shared))
+    vol = run_config(config(db, **shared, slippage="vol"))
+    assert flat.result.slippage_paid > 0
+    assert vol.result.slippage_paid > flat.result.slippage_paid  # same trades, costlier fills
+    assert vol.result.metrics.final_equity < flat.result.metrics.final_equity
+    assert [f.quantity for f in vol.result.fills] == [f.quantity for f in flat.result.fills]
+
+
+def test_bad_slippage_settings_are_a_run_error_before_any_download(two_symbol_db):
+    with pytest.raises(RunError, match="invalid setting"):
+        run_config(config(two_symbol_db, slippage="weird"))
+    with pytest.raises(RunError, match="invalid setting"):
+        run_config(config(two_symbol_db, slippage="vol", slippage_k=-1))

@@ -1143,3 +1143,47 @@ if "RELIANCE.NS" in stored:
     )
 else:
     print("  (run scripts/out_of_sample.py RELIANCE.NS once to download 2023)")
+
+title("Chunk 22: volatility-based slippage (flat model is still the default)")
+print(
+    "flat: slippage = 0.05% of the price.   vol: slippage = max(0.05%, k x ATR/close), so it grows with volatility.\n"
+)
+print("A) The rule by hand (k = 0.05):")
+from engine.execution.sim_broker import SimBroker as _SimBroker
+
+demo_broker = _SimBroker(slippage_mode="vol", vol_k=0.05)
+for vol_pct in (0.5, 1.0, 2.0, 4.0):
+    rate = demo_broker.slippage_rate(vol_pct / 100)
+    print(
+        f"   stock moves {vol_pct:>3}% a day (ATR/close) -> 0.05 x {vol_pct}% = {0.05 * vol_pct:.3f}%  -> slippage {rate:.3%}"
+        f"   (a buy at 100 fills at {100 * (1 + rate):.3f})"
+    )
+print(
+    "   below 1% a day the 0.05% floor wins, so a quiet stock is never cheaper than under the flat model.\n"
+)
+print("B) Same strategy, same data, three slippage settings:")
+print(f"{'model':<26}{'final equity':>14}{'slippage paid':>15}")
+setup_logging(level=logging.CRITICAL)
+for label, mode, k in [
+    ("flat 0.05%", "flat", 0.05),
+    ("volatility, k = 0.05", "vol", 0.05),
+    ("volatility, k = 0.20", "vol", 0.20),
+]:
+    o = run_config(
+        RunConfig(
+            symbols=(symbol,),
+            start=start,
+            end=end,
+            db=DB,
+            offline=True,
+            slippage=mode,
+            slippage_k=k,
+        )
+    )
+    print(f"{label:<26}{o.result.metrics.final_equity:>14,.2f}{o.result.slippage_paid:>15,.2f}")
+print(
+    "\nSlippage is already inside the fill prices (so P&L and the trade log include it); 'slippage paid' is what it cost."
+)
+print(
+    "The volatility used is the ATR at the PREVIOUS close over the previous close: nothing from the bar being filled."
+)

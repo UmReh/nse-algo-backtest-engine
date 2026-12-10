@@ -38,6 +38,7 @@ export const sample: BacktestResponse = {
     { date: "2024-01-03", equity: 101184 }, { date: "2024-01-04", equity: 101176 },
     { date: "2024-01-05", equity: 101368 },
   ],
+  slippage_paid: 131.17,
   chart: {
     equity: [
       { date: "2024-01-01", value: 100000 }, { date: "2024-01-02", value: 100300 },

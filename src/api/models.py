@@ -49,6 +49,10 @@ class RunSettings(SymbolsMixin):
     kill_switch_pct: float = Field(
         20.0, gt=0, lt=100, description="drawdown from the peak that trips it"
     )
+    slippage: Literal["flat", "vol"] = Field(
+        "flat", description="flat 0.05%, or max(0.05%, k x ATR/close)"
+    )
+    slippage_k: float = Field(0.05, ge=0, le=1, description="k of the volatility model")
     offline: bool = Field(True, description="use stored data only; False downloads first")
 
 
@@ -221,6 +225,7 @@ class BacktestResponse(BaseModel):
     risk: RiskEventsOut
     trades: list[TradeOut]
     equity_curve: list[EquityPoint]
+    slippage_paid: float  # total rupees slippage cost (already inside the fill prices)
     chart: ChartOut
     warnings: dict[str, list[IssueOut]]
     downloaded: dict[str, int]

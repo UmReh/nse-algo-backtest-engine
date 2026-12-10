@@ -17,6 +17,8 @@ export const DEFAULT_REQUEST: BacktestRequest = {
   max_invested_pct: 60,
   daily_loss_limit_pct: 3,
   kill_switch_pct: 20,
+  slippage: "flat",
+  slippage_k: 0.05,
   offline: true,
 };
 

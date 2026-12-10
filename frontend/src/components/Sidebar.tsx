@@ -115,11 +115,15 @@ export function Sidebar(p: SidebarProps) {
         </Group>
 
         <Group title="Costs">
-          <Field label="Slippage" hint="The volatility-based model arrives in a later chunk.">
-            <select className="field-input" disabled value="flat">
+          <Field label="Slippage" hint={p.form.slippage === "flat" ? "0.05% of the price on every fill." : "max(0.05%, k × ATR/close): grows when the stock is volatile."}>
+            <select className="field-input" value={p.form.slippage} onChange={(e) => p.onForm({ slippage: e.target.value as BacktestRequest["slippage"] })}>
               <option value="flat">Flat 0.05%</option>
+              <option value="vol">Volatility-based</option>
             </select>
           </Field>
+          {p.form.slippage === "vol" ? (
+            <NumberField label="k (× ATR/close)" value={p.form.slippage_k} step={0.01} min={0} onChange={(slippage_k) => p.onForm({ slippage_k })} hint="0.05 = 5% of a day's typical move." />
+          ) : null}
         </Group>
 
         <button

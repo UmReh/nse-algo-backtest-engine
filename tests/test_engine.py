@@ -490,3 +490,72 @@ def test_risk_per_trade_scales_the_position_size_by_hand():
     assert (
         stop_run([QUIET, QUIET], risk_per_trade=0.01).fills[0].quantity == 200
     )  # 250, capped at 200
+
+
+# ------------------------------------------------------------ volatility-based slippage (Chunk 22)
+def costs(mode: str) -> SimBroker:
+    return SimBroker(brokerage=0, charges_pct=0, slippage_mode=mode, vol_k=0.05)
+
+
+def test_flat_slippage_reproduces_the_old_numbers_exactly():
+    r = stop_run([QUIET, STOP_BAR, (96, 97, 95, 96)], broker=costs("flat"))
+    assert r.fills[0].price == pytest.approx(100 * 1.0005) and r.stop_fills[
+        0
+    ].price == pytest.approx(96 * 0.9995)
+    assert r.slippage_paid == pytest.approx(10.0 + 9.6)  # (100.05-100) x 200 + (96-95.952) x 200
+
+
+def test_vol_slippage_uses_the_atr_known_before_each_fill_checked_by_hand():
+    r = stop_run([QUIET, STOP_BAR, (96, 97, 95, 96)], broker=costs("vol"))
+    # entry on bar 22: ATR before it is exactly 2 on a close of 100 -> 2%; 0.05 x 2% = 0.10% beats the 0.05% floor
+    assert r.fills[0].price == pytest.approx(100 * 1.001)
+    # stop exit on bar 23: the ATR now includes the QUIET bar (true range 1.5): (2 x 13 + 1.5) / 14 = 1.964286,
+    # volatility 1.964286 / 100, rate 0.05 x that = 0.0982%, exit = 96 x (1 - 0.000982143) = 95.905714
+    assert r.stop_fills[0].price == pytest.approx(96 * (1 - 0.05 * (27.5 / 14) / 100))
+    assert r.slippage_paid == pytest.approx(
+        20.0 + (96 - 95.905714) * 200, rel=1e-4
+    )  # about 38.86 against 19.6 flat
+
+
+def test_vol_slippage_costs_more_than_flat_and_lowers_the_result():
+    flat = stop_run([QUIET, STOP_BAR, (96, 97, 95, 96)], broker=costs("flat"))
+    vol = stop_run([QUIET, STOP_BAR, (96, 97, 95, 96)], broker=costs("vol"))
+    assert vol.slippage_paid > flat.slippage_paid
+    assert vol.metrics.final_equity < flat.metrics.final_equity
+    assert [f.quantity for f in vol.fills] == [
+        f.quantity for f in flat.fills
+    ]  # same trades, only costlier
+
+
+def test_the_volatility_used_never_includes_the_bar_being_filled():
+    base = stop_run([QUIET, STOP_BAR, (96, 97, 95, 96)], broker=costs("vol")).stop_fills[0].price
+    wild_stop_bar = (
+        99,
+        130,
+        95,
+        96,
+    )  # a huge high on the very bar that is filled: it must not change its slippage
+    assert (
+        stop_run([QUIET, wild_stop_bar, (96, 97, 95, 96)], broker=costs("vol")).stop_fills[0].price
+        == base
+    )
+    wild_prior_bar = (
+        100,
+        110,
+        99.5,
+        100,
+    )  # but a wild bar BEFORE it is known, so it does change it (the control)
+    assert (
+        stop_run([wild_prior_bar, STOP_BAR, (96, 97, 95, 96)], broker=costs("vol"))
+        .stop_fills[0]
+        .price
+        != base
+    )
+
+
+def test_without_an_atr_yet_the_floor_applies_even_in_vol_mode():
+    # a buy signal on bar 6: the ATR needs 15 bars, so the fill on bar 7 uses the 0.05% floor
+    r = run_backtest(
+        "X", flat([100] * 12), Scripted({5: SignalType.LONG}), broker=costs("vol"), sizing="fixed"
+    )
+    assert r.fills[0].price == pytest.approx(100 * 1.0005)

@@ -14,6 +14,7 @@ import pandas as pd
 from engine.data.ingest import ingest
 from engine.data.quality import Issue, check_bars, load_bars
 from engine.engine import BacktestResult, run_portfolio
+from engine.execution.sim_broker import SimBroker
 from engine.risk.manager import RiskManager
 from engine.strategy.ma_crossover import MACrossover
 from engine.trade_log import Trade, build_trades
@@ -39,6 +40,8 @@ class RunConfig:
     max_positions: int | None = 3  # None = off
     max_invested: float | None = 0.60  # fraction of equity; None = off
     kill_switch: float = 0.20  # drawdown from the equity peak that trips the kill switch
+    slippage: str = "flat"  # "flat" (0.05%) or "vol" (max(0.05%, k x ATR/close))
+    slippage_k: float = 0.05  # k of the volatility model
     db: str = "data/market.db"
     offline: bool = False  # True: use stored data only (no download)
 
@@ -86,6 +89,7 @@ def run_config(config: RunConfig) -> RunOutput:
             max_open_positions=config.max_positions,
             max_total_invested=config.max_invested,
         )
+        broker = SimBroker(slippage_mode=config.slippage, vol_k=config.slippage_k)
     except ValueError as e:
         raise RunError(f"invalid setting: {e}") from e
 
@@ -104,6 +108,7 @@ def run_config(config: RunConfig) -> RunOutput:
             lambda _symbol: MACrossover(config.short, config.long),
             config.cash,
             risk=risk,
+            broker=broker,
             sizing=config.sizing,
             use_stops=config.use_stops,
             risk_per_trade=config.risk_per_trade,

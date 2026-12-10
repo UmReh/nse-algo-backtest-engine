@@ -65,6 +65,18 @@ class BacktestResult:
     invested_cap_limited: int = 0  # buys resized or rejected by the total-invested cap
     killed: bool = False  # the kill switch was on at the end of the run
     kill_reason: str = ""
+    slippage_paid: float = (
+        0.0  # total rupees slippage cost over all fills (prices already include it)
+    )
+
+
+def _volatility_before(symbol: str, atrs: dict[str, ATR], portfolio: Portfolio) -> float | None:
+    """ATR / close as a fraction, from BEFORE the bar being filled: the ATR at the previous close over the
+    previous close. This is what a trader knew at the open. None until the ATR exists."""
+    atr, close = atrs.get(symbol), portfolio.last_price(symbol)
+    if atr is None or atr.value is None or not close:
+        return None
+    return atr.value / close
 
 
 def _round(x: float | None) -> float | None:
@@ -78,7 +90,11 @@ def _log_fill(fill: FillEvent, kind: str, **extra: object) -> None:
 
 
 def _exit_on_stop(
-    bar: MarketEvent, portfolio: Portfolio, risk: RiskManager, broker: SimBroker
+    bar: MarketEvent,
+    portfolio: Portfolio,
+    risk: RiskManager,
+    broker: SimBroker,
+    volatility: float | None = None,
 ) -> list[FillEvent]:
     """Exit every position whose stop was touched. Goes through risk and the broker like any exit."""
     exits = []
@@ -96,17 +112,19 @@ def _exit_on_stop(
         log_event(log, "risk_decision", date=bar.date, approved=decision.approved is not None,
                   reason=decision.reason)  # fmt: skip
         if decision.approved is not None:
-            fill = broker.execute_stop(decision.approved, bar, base)
+            fill = broker.execute_stop(decision.approved, bar, base, volatility)
             portfolio.on_fill(fill)
             _log_fill(fill, "stop")
             exits.append(fill)
     return exits
 
 
-def _fill_pending(bar: MarketEvent, portfolio: Portfolio, broker: SimBroker) -> list[FillEvent]:
+def _fill_pending(
+    bar: MarketEvent, portfolio: Portfolio, broker: SimBroker, volatility: float | None = None
+) -> list[FillEvent]:
     """Orders from earlier bars fill at this bar's open."""
     fills = []
-    for fill in broker.on_bar(bar):
+    for fill in broker.on_bar(bar, volatility):
         extra = {}
         if fill.side is Side.BUY and fill.stop_price is not None:
             # real risk of this entry in % of equity: a gap-up entry has more than was planned
@@ -200,9 +218,12 @@ def run_portfolio(
         for bar in bars:
             log_event(log, "market", date=bar.date, symbol=bar.symbol,
                       open=round(bar.open, 2), close=round(bar.close, 2))  # fmt: skip
-            fills.extend(_fill_pending(bar, portfolio, broker))
+            vol = _volatility_before(
+                bar.symbol, atrs, portfolio
+            )  # known before this bar: no look-ahead
+            fills.extend(_fill_pending(bar, portfolio, broker, vol))
             if use_stops:
-                exits = _exit_on_stop(bar, portfolio, risk, broker)
+                exits = _exit_on_stop(bar, portfolio, risk, broker, vol)
                 fills.extend(exits)
                 stop_fills.extend(exits)
         pending_buys = {o.symbol for o in broker.pending_orders if o.side is Side.BUY}
@@ -263,6 +284,7 @@ def run_portfolio(
         metrics, portfolio, fills, stop_fills, len(broker.cancelled),
         list(risk.daily_limit_days), risk.daily_limit_blocked, list(feed.symbols),
         risk.position_cap_blocked, risk.invested_cap_limited, risk.killed, risk.kill_reason,
+        sum(f.slippage for f in fills),
     )  # fmt: skip
 
 

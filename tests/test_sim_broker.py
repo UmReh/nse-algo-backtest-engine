@@ -134,3 +134,55 @@ def test_pending_orders_is_a_read_only_view_of_the_queue():
     assert [o.quantity for o in queue] == [10] and isinstance(queue, tuple)
     b.on_bar(bar(D2, 100))  # the order fills, so the queue empties
     assert b.pending_orders == () and len(queue) == 1  # the earlier snapshot did not change
+
+
+# ------------------------------------------------------------ volatility-based slippage (Chunk 22)
+def test_vol_rate_is_the_larger_of_the_floor_and_k_times_volatility():
+    vol = SimBroker(slippage_mode="vol", vol_k=0.05)
+    assert vol.slippage_rate(0.04) == pytest.approx(
+        0.002
+    )  # 0.05 x 4% = 0.20%, above the 0.05% floor
+    assert vol.slippage_rate(0.005) == 0.0005  # 0.05 x 0.5% = 0.025%: the floor wins
+    assert vol.slippage_rate(None) == 0.0005  # no ATR yet: the floor
+    assert SimBroker(slippage_mode="vol", vol_k=0).slippage_rate(0.04) == 0.0005  # k = 0 is flat
+    assert SimBroker().slippage_rate(0.04) == 0.0005  # the flat model ignores volatility
+
+
+def test_vol_fills_buy_at_100_2_and_sell_at_99_8_and_record_the_rupees():
+    b = SimBroker(slippage_mode="vol", vol_k=0.05)
+    b.submit(approved(Side.BUY, 100))
+    (buy,) = b.on_bar(bar(D2, 100), volatility=0.04)
+    assert buy.price == pytest.approx(100.2) and buy.slippage == pytest.approx(
+        20.0
+    )  # 0.2 x 100 shares
+    b.submit(approved(Side.SELL, 100))
+    (sell,) = b.on_bar(bar(D2, 100), volatility=0.04)
+    assert sell.price == pytest.approx(99.8) and sell.slippage == pytest.approx(20.0)
+
+
+def test_a_stop_exit_pays_the_volatility_slippage_too():
+    fill = SimBroker(slippage_mode="vol", vol_k=0.05).execute_stop(
+        approved_with_stop(None, Side.SELL, 200), bar(D1, 100), 96.0, volatility=0.04
+    )
+    assert fill.price == pytest.approx(96 * (1 - 0.002))  # 95.808
+    assert fill.slippage == pytest.approx((96 - 95.808) * 200)  # 38.4
+    assert fill.commission == pytest.approx(20 + 0.001 * 95.808 * 200)
+
+
+def test_flat_mode_numbers_are_exactly_the_old_ones_whatever_volatility_is_passed():
+    b = SimBroker()
+    b.submit(approved(Side.BUY, 100))
+    (buy,) = b.on_bar(bar(D2, 100), volatility=0.5)
+    assert buy.price == pytest.approx(100.05) and buy.commission == pytest.approx(30.005)
+    assert buy.slippage == pytest.approx(5.0)  # 0.05 a share x 100 shares
+    stop = SimBroker().execute_stop(
+        approved_with_stop(None, Side.SELL, 200), bar(D1, 100), 96.0, 0.5
+    )
+    assert stop.price == pytest.approx(95.952) and stop.slippage == pytest.approx(9.6)
+
+
+def test_bad_slippage_settings_are_rejected():
+    with pytest.raises(ValueError):
+        SimBroker(slippage_mode="weird")
+    with pytest.raises(ValueError):
+        SimBroker(vol_k=-0.1)

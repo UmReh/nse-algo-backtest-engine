@@ -94,6 +94,14 @@ describe("form helpers", () => {
     expect(DEFAULT_REQUEST.daily_loss_limit_pct).toBe(grab("daily_loss_limit_pct"));
     expect(DEFAULT_REQUEST.kill_switch_pct).toBe(grab("kill_switch_pct"));
     expect(DEFAULT_REQUEST.risk_per_trade_pct).toBe(grab("risk_per_trade_pct"));
+    expect(DEFAULT_REQUEST.slippage_k).toBe(grab("slippage_k"));
+    expect(py).toMatch(new RegExp(`slippage: Literal\\["flat", "vol"\\] = Field\\(\\s*"${DEFAULT_REQUEST.slippage}"`));
+  });
+
+  it("sends the slippage settings with the run settings, not with the dates", () => {
+    const s = settingsOf(DEFAULT_REQUEST) as Record<string, unknown>;
+    expect(s.slippage).toBe("flat");
+    expect(s.slippage_k).toBe(0.05);
   });
 });
 
