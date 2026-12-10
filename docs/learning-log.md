@@ -28,3 +28,30 @@ SignalEvent has no quantity on purpose: the strategy decides *what*, not *how mu
 **How it is tested:** `tests/test_events.py` checks values are stored, events are immutable,
 bad bars (non-positive price, high < low, negative volume) are rejected, and non-positive
 quantity/price or negative commission is rejected on orders and fills.
+
+## Chunk 2 — Ingestion (`src/engine/data/ingest.py`)
+
+**What I built:** `ingest()` downloads daily bars for one symbol from yfinance and stores them in
+a SQLite `bars` table keyed on (symbol, date). Re-running it adds only new rows.
+
+**Key concepts:** idempotency, primary-key constraints, separating data download from
+backtesting (no network during a run), adjusted vs unadjusted prices, dependency injection.
+
+**Design decision and trade-off:** Uniqueness is enforced by the database (`PRIMARY KEY` +
+`INSERT OR IGNORE`), not by Python checks that could race or be forgotten. Existing rows are
+never overwritten, so a later Yahoo revision is ignored: the dataset stays stable and
+reproducible at the cost of possibly stale data (alternative: upsert / a refresh flag).
+Prices are stored unadjusted so splits and dividends are not silently baked into history.
+The fetcher is passed in as a parameter so tests run with no network.
+
+**Likely interview questions:**
+- How do you make ingestion idempotent? A composite primary key on (symbol, date) plus
+  INSERT OR IGNORE; the database guarantees no duplicates even if the job is run twice or in parallel.
+- Why store data locally instead of calling the API in the backtest? Repeatable results, speed,
+  no rate limits, and the data can be inspected and versioned.
+- Adjusted vs unadjusted prices? Adjusted removes split/dividend jumps but changes historical
+  prices (and can leak later information); I store raw and can adjust deliberately later.
+
+**How it is tested:** `tests/test_ingest.py` uses a fake fetcher and a temp database: rows are
+stored correctly, a second run adds nothing, overlapping runs add only new dates, existing rows
+are not overwritten, and NaN rows are dropped. No network is used.
