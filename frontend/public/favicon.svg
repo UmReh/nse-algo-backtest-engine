@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#236b49"/>
+      <stop offset="1" stop-color="#08201a"/>
+    </linearGradient>
+    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#b0cfbb"/>
+      <stop offset="1" stop-color="#4f8d6a"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#g)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="12.5" fill="none" stroke="#b0cfbb" stroke-opacity=".5" stroke-width="1.5"/>
+  <g fill="url(#b)">
+    <rect x="11" y="40" width="11" height="14" rx="2.5"/>
+    <rect x="26.5" y="31" width="11" height="23" rx="2.5"/>
+    <rect x="42" y="22" width="11" height="32" rx="2.5"/>
+  </g>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke="#08201a" stroke-width="10" stroke-opacity=".55">
+      <path d="M9 38 L24 24 L34 31 L53 10"/><path d="M41 10 H53 V22"/>
+    </g>
+    <g stroke="#fdfbf6" stroke-width="6">
+      <path d="M9 38 L24 24 L34 31 L53 10"/><path d="M41 10 H53 V22"/>
+    </g>
+  </g>
+</svg>
